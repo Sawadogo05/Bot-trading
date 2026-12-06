@@ -43,24 +43,44 @@ SYMBOLS = [
     "GBPUSD"
 ]
 
-# Fichiers de persistance locale
-TRADES_FILE = "active_trades.json"
-SIGNALS_FILE = "processed_signals.json"
-TRADE_HISTORY_FILE = "trade_history.json"
-WEEKLY_REPORTS_FILE = "weekly_reports.json"
+# Répertoire de persistance et fichiers locaux
+DATA_DIR = os.environ.get("DATA_DIR", ".").strip() or "."
+os.makedirs(DATA_DIR, exist_ok=True)
+
+
+def data_path(filename: str) -> str:
+    return os.path.join(DATA_DIR, filename)
+
+
+TRADES_FILE = data_path("active_trades.json")
+SIGNALS_FILE = data_path("processed_signals.json")
+TRADE_HISTORY_FILE = data_path("trade_history.json")
+WEEKLY_REPORTS_FILE = data_path("weekly_reports.json")
 
 # Opportunités M15 en attente de confirmation M5
-OPPORTUNITIES_FILE = "pending_opportunities.json"
+OPPORTUNITIES_FILE = data_path("pending_opportunities.json")
+OPPORTUNITY_TTL_MINUTES = int(os.environ.get("OPPORTUNITY_TTL_MINUTES", "45"))
 
 # API BiQuote
 BIQUOTE_BASE_URL = "https://biquote.io/api"
 
 # ==========================================
-# ÉTAT DES THREADS
+# ÉTAT DES THREADS ET VERROUS
 # ==========================================
 
 _threads_started = False
 _threads_lock = threading.Lock()
+_json_lock = threading.Lock()
+
+
+def format_price(symbol, value):
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    digits = 2 if str(symbol or "").upper() in ("BTCUSD", "XAUUSD") else 5
+    return f"{num:.{digits}f}"
+
 
 # ==========================================
 # TELEGRAM — DIAGNOSTIC CONFIGURATION
@@ -677,11 +697,11 @@ def get_active_signals_message():
 
             lines.append(
                 f"*{symbol}* — {direction}\n"
-                f"Entrée : `{entry:.5f}`\n"
-                f"SL actuel : `{current_sl:.5f}`\n"
-                f"TP1 : `{tp1:.5f}`\n"
-                f"TP2 : `{tp2:.5f}`\n"
-                f"TP3 : `{tp3:.5f}`\n"
+                f"Entrée : `{format_price(symbol, entry)}`\n"
+                f"SL actuel : `{format_price(symbol, current_sl)}`\n"
+                f"TP1 : `{format_price(symbol, tp1)}`\n"
+                f"TP2 : `{format_price(symbol, tp2)}`\n"
+                f"TP3 : `{format_price(symbol, tp3)}`\n"
                 f"Statut : `{status}`\n"
             )
 
@@ -1513,7 +1533,7 @@ def generate_weekly_report():
         weekly_verdict = "⚖️ BILAN : SEMAINE À L'ÉQUILIBRE (0.00 pip net)."
 
     report_message = (
-        "📊 *RAPPORT HEBDOMADAIRE VISION AI*\n\n"
+        "📊 *RAPPORT HEBDOMADAIRE NOVA TRADE*\n\n"
         f"Période : {period_text} UTC\n\n"
         f"{weekly_verdict}\n\n"
         + format_statistics_message(
@@ -1819,71 +1839,86 @@ def telegram_polling_loop():
             time.sleep(5)
 
 # ==========================================
-# PERSISTANCE JSON
+# PERSISTANCE JSON (VERROU + ÉCRITURE ATOMIQUE)
 # ==========================================
 
 def load_json(filename):
 
-    if not os.path.exists(filename):
+    with _json_lock:
+
+        if not os.path.exists(filename):
+
+            return {}
+
+        try:
+
+            with open(
+                filename,
+                "r",
+                encoding="utf-8"
+            ) as f:
+
+                data = json.load(f)
+
+            if isinstance(
+                data,
+                dict
+            ):
+
+                return data
+
+            logging.warning(
+                f"Le fichier {filename} ne contient "
+                f"pas un objet JSON valide."
+            )
+
+        except Exception as e:
+
+            logging.error(
+                f"Impossible de charger {filename}: {e}"
+            )
 
         return {}
-
-    try:
-
-        with open(
-            filename,
-            "r",
-            encoding="utf-8"
-        ) as f:
-
-            data = json.load(f)
-
-        if isinstance(
-            data,
-            dict
-        ):
-
-            return data
-
-        logging.warning(
-            f"Le fichier {filename} ne contient "
-            f"pas un objet JSON valide."
-        )
-
-    except Exception as e:
-
-        logging.error(
-            f"Impossible de charger {filename}: {e}"
-        )
-
-    return {}
 
 def save_json(
     filename,
     data
 ):
 
-    try:
+    tmp_path = f"{filename}.tmp"
 
-        with open(
-            filename,
-            "w",
-            encoding="utf-8"
-        ) as f:
+    with _json_lock:
 
-            json.dump(
-                data,
-                f,
-                indent=4,
-                ensure_ascii=False
+        try:
+
+            with open(
+                tmp_path,
+                "w",
+                encoding="utf-8"
+            ) as f:
+
+                json.dump(
+                    data,
+                    f,
+                    indent=4,
+                    ensure_ascii=False
+                )
+                f.flush()
+                os.fsync(f.fileno())
+
+            os.replace(tmp_path, filename)
+
+        except Exception as e:
+
+            logging.error(
+                f"Impossible de sauvegarder "
+                f"{filename}: {e}"
             )
-
-    except Exception as e:
-
-        logging.error(
-            f"Impossible de sauvegarder "
-            f"{filename}: {e}"
-        )
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
 # ==========================================
 # BIQUOTE — OHLC
@@ -2803,19 +2838,19 @@ def create_pending_opportunity(
     """
     Enregistre l'opportunité M15 pour qu'elle soit
     ensuite surveillée par M5.
-
-    Cette étape remplace uniquement la création
-    immédiate du trade qui existait auparavant.
     """
 
     opportunities = load_json(
         OPPORTUNITIES_FILE
     )
 
+    now_utc = datetime.now(timezone.utc)
+    expires_at = (now_utc + timedelta(minutes=OPPORTUNITY_TTL_MINUTES)).isoformat()
+
     candidate_id = (
         f"OPP_{direction}_"
         f"{symbol}_"
-        f"{int(time.time())}"
+        f"{int(now_utc.timestamp())}"
     )
 
     opportunities[candidate_id] = {
@@ -2835,7 +2870,8 @@ def create_pending_opportunity(
         "indicators": indicators,
         "zone": zone,
         "m15_candle_id": candle_id,
-        "created_at": datetime.utcnow().isoformat(),
+        "created_at": now_utc.isoformat(),
+        "expires_at": expires_at,
         "status": "M5_SURVEILLANCE"
     }
 
@@ -2847,7 +2883,7 @@ def create_pending_opportunity(
     logging.info(
         f"Opportunité {direction} créée pour "
         f"{symbol} : {candidate_id}. "
-        f"Surveillance M5 activée."
+        f"Surveillance M5 activée (expire à {expires_at})."
     )
 
     return candidate_id
@@ -3118,8 +3154,6 @@ def finalize_pending_opportunity(
     is_buy = direction == "BUY"
     direction_label = "ACHAT (BUY)" if is_buy else "VENTE (SELL)"
     direction_icon = "🟢" if is_buy else "🔴"
-    price_digits = 2 if symbol in ("BTCUSD", "XAUUSD") else 5
-    price_format = f"{{:.{price_digits}f}}"
 
     message = (
         f"{direction_icon} VISION AI — SIGNAL {direction_label}\n"
@@ -3132,11 +3166,11 @@ def finalize_pending_opportunity(
         f"🔎 Configuration : {pattern}\n"
         f"🌍 Session : {opportunity.get('session', 'N/A')}\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"🎯 Entrée : {price_format.format(entry)}\n"
-        f"🛑 Stop-loss (SL) : {price_format.format(sl)}\n"
-        f"🥉 TP1 : {price_format.format(tp1)}\n"
-        f"🥈 TP2 : {price_format.format(tp2)}\n"
-        f"🥇 TP3 : {price_format.format(tp3)}\n"
+        f"🎯 Entrée : {format_price(symbol, entry)}\n"
+        f"🛑 Stop-loss (SL) : {format_price(symbol, sl)}\n"
+        f"🥉 TP1 : {format_price(symbol, tp1)}\n"
+        f"🥈 TP2 : {format_price(symbol, tp2)}\n"
+        f"🥇 TP3 : {format_price(symbol, tp3)}\n"
         f"📏 Risque initial : {format_pips(calculate_pips(symbol, direction, entry, sl))}\n"
         f"📏 TP1 distance : {format_pips(calculate_pips(symbol, direction, entry, tp1))}\n"
         f"📏 TP2 distance : {format_pips(calculate_pips(symbol, direction, entry, tp2))}\n"
@@ -3187,6 +3221,7 @@ def scan_pending_opportunities_m5():
 
         return
 
+    now_utc = datetime.now(timezone.utc)
     opportunities_to_delete = []
 
     for candidate_id, opportunity in list(
@@ -3201,13 +3236,13 @@ def scan_pending_opportunities_m5():
 
                 continue
 
-            symbol = opportunity.get(
-                "symbol"
-            )
-
-            direction = opportunity.get(
-                "direction"
-            )
+            expires_dt = parse_utc_datetime(opportunity.get("expires_at"))
+            if expires_dt is not None and now_utc >= expires_dt:
+                logging.info(
+                    f"Opportunité {candidate_id} expirée ({opportunity.get('expires_at')})."
+                )
+                opportunities_to_delete.append(candidate_id)
+                continue
 
             result, m5_confirmation = (
                 evaluate_m5_opportunity(
@@ -3388,7 +3423,7 @@ def track_active_trades():
                                 close_icon = "❌"
                             send_telegram_message(
                                 f"{close_icon} *{close_label}* sur {symbol}.\n"
-                                f"Prix de clôture estimé : {current_sl:.5f}.\n"
+                                f"Prix de clôture estimé : {format_price(symbol, current_sl)}.\n"
                                 f"💹 Résultat : {format_pips(stop_pips)}"
                             )
 
@@ -3430,7 +3465,7 @@ def track_active_trades():
                             send_telegram_message(
                                 f"🎯 *TP1 Atteint* "
                                 f"sur {symbol} "
-                                f"({tp1:.2f}) !\n"
+                                f"({format_price(symbol, tp1)}) !\n"
                                 f"📈 Distance depuis l'entrée : {format_pips(calculate_pips(symbol, direction, entry, tp1))}\n"
                                 f"🛡️ SL déplacé au "
                                 f"Break-Even."
@@ -3458,7 +3493,7 @@ def track_active_trades():
                             send_telegram_message(
                                 f"🎯🎯 *TP2 Atteint* "
                                 f"sur {symbol} "
-                                f"({tp2:.2f}) !\n"
+                                f"({format_price(symbol, tp2)}) !\n"
                                 f"📈 Distance depuis l'entrée : {format_pips(calculate_pips(symbol, direction, entry, tp2))}\n"
                                 f"🔒 SL déplacé au "
                                 f"niveau du TP1."
@@ -3481,7 +3516,7 @@ def track_active_trades():
                             send_telegram_message(
                                 f"🏆 *TP3 Atteint* "
                                 f"sur {symbol} "
-                                f"({tp3:.2f}).\n"
+                                f"({format_price(symbol, tp3)}).\n"
                                 f"💰 Résultat : {format_pips(calculate_pips(symbol, direction, entry, current_price))}\n"
                                 f"Trade terminé."
                             )
@@ -3507,7 +3542,7 @@ def track_active_trades():
                                 close_icon = "❌"
                             send_telegram_message(
                                 f"{close_icon} *{close_label}* sur {symbol}.\n"
-                                f"Prix de clôture estimé : {current_sl:.5f}.\n"
+                                f"Prix de clôture estimé : {format_price(symbol, current_sl)}.\n"
                                 f"💹 Résultat : {format_pips(stop_pips)}"
                             )
 
@@ -3550,7 +3585,7 @@ def track_active_trades():
                                 f"🎯 *TP1 Atteint* "
                                 f"(Short) sur "
                                 f"{symbol} "
-                                f"({tp1:.2f}) !\n"
+                                f"({format_price(symbol, tp1)}) !\n"
                                 f"📈 Distance depuis l'entrée : {format_pips(calculate_pips(symbol, direction, entry, tp1))}\n"
                                 f"🛡️ SL déplacé au "
                                 f"Break-Even."
@@ -3579,7 +3614,7 @@ def track_active_trades():
                                 f"🎯🎯 *TP2 Atteint* "
                                 f"(Short) sur "
                                 f"{symbol} "
-                                f"({tp2:.2f}) !\n"
+                                f"({format_price(symbol, tp2)}) !\n"
                                 f"📈 Distance depuis l'entrée : {format_pips(calculate_pips(symbol, direction, entry, tp2))}\n"
                                 f"🔒 SL déplacé au "
                                 f"niveau du TP1."
@@ -3602,7 +3637,7 @@ def track_active_trades():
                             send_telegram_message(
                                 f"🏆 *TP3 Atteint* "
                                 f"sur {symbol} "
-                                f"({tp3:.2f}).\n"
+                                f"({format_price(symbol, tp3)}).\n"
                                 f"💰 Résultat : {format_pips(calculate_pips(symbol, direction, entry, current_price))}\n"
                                 f"Trade terminé."
                             )
@@ -3640,13 +3675,13 @@ def track_active_trades():
         time.sleep(10)
 
 # ==========================================
-# PLANIFICATEUR MULTI-TIMEFRAME
+# PLANIFICATEUR MULTI-TIMEFRAME (UTC)
 # ==========================================
 
 def main_scheduler():
 
     logging.info(
-        "Thread scheduler multi-timeframe démarré."
+        "Thread scheduler multi-timeframe démarré (UTC)."
     )
 
     last_m15_slot = None
@@ -3656,7 +3691,7 @@ def main_scheduler():
 
         try:
 
-            now = datetime.now()
+            now = datetime.now(timezone.utc)
 
             # ==================================
             # CRÉNEAU M15
@@ -3815,7 +3850,7 @@ def health_check():
         ],
         "filter": "contextual_contributive",
         "timestamp": (
-            datetime.utcnow()
+            datetime.now(timezone.utc)
             .isoformat()
         )
     }, 200
