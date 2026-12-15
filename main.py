@@ -19,39 +19,17 @@ logging.basicConfig(
     format="%(asctime)s - %(levelname)s - %(message)s"
 )
 
-# Nettoyage des variables Telegram
-TELEGRAM_TOKEN = os.environ.get(
-    "TELEGRAM_TOKEN",
-    ""
-).strip()
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
+TELEGRAM_CHANNEL_ID = os.environ.get("TELEGRAM_CHANNEL_ID", "").strip()
+TELEGRAM_OWNER_ID = os.environ.get("TELEGRAM_OWNER_ID", "5459538739").strip()
 
-TELEGRAM_CHANNEL_ID = os.environ.get(
-    "TELEGRAM_CHANNEL_ID",
-    ""
-).strip()
+_raw_symbols = os.environ.get("WATCHED_SYMBOLS", "BTCUSD,XAUUSD").strip()
+SYMBOLS = [s.strip().upper() for s in _raw_symbols.split(",") if s.strip()] or ["BTCUSD", "XAUUSD"]
 
-TELEGRAM_OWNER_ID = os.environ.get(
-    "TELEGRAM_OWNER_ID",
-    "5459538739"
-).strip()
-
-# Les actifs surveillés (par défaut BTCUSD et XAUUSD)
-_raw_symbols = os.environ.get(
-    "WATCHED_SYMBOLS",
-    "BTCUSD,XAUUSD"
-).strip()
-SYMBOLS = [
-    s.strip().upper()
-    for s in _raw_symbols.split(",")
-    if s.strip()
-] or ["BTCUSD", "XAUUSD"]
-
-# Exécution en M5 + durée maximale d'un trade = 2 heures (120 min)
 EXECUTION_TIMEFRAME = "5m"
 MAX_TRADE_DURATION_MINUTES = int(os.environ.get("MAX_TRADE_DURATION_MINUTES", "120"))
 SIGNAL_COOLDOWN_MINUTES = int(os.environ.get("SIGNAL_COOLDOWN_MINUTES", "25"))
 
-# Répertoire de persistance et fichiers locaux
 DATA_DIR = os.environ.get("DATA_DIR", ".").strip() or "."
 os.makedirs(DATA_DIR, exist_ok=True)
 
@@ -67,7 +45,6 @@ WEEKLY_REPORTS_FILE = data_path("weekly_reports.json")
 NEWS_ALERTS_FILE = data_path("sent_news_alerts.json")
 COOLDOWN_FILE = data_path("symbol_cooldowns.json")
 
-# Configuration calendrier économique (NFP, PPI, etc.)
 ECONOMIC_CALENDAR_URL = os.environ.get("ECONOMIC_CALENDAR_URL", "").strip()
 ECONOMIC_EVENTS_JSON = os.environ.get("ECONOMIC_EVENTS_JSON", "").strip()
 NEWS_ALERT_LEAD_MINUTES = int(os.environ.get("NEWS_ALERT_LEAD_MINUTES", "30"))
@@ -75,12 +52,7 @@ NEWS_BLACKOUT_BEFORE_MIN = int(os.environ.get("NEWS_BLACKOUT_BEFORE_MIN", "5"))
 NEWS_BLACKOUT_AFTER_MIN = int(os.environ.get("NEWS_BLACKOUT_AFTER_MIN", "10"))
 POST_NEWS_WINDOW_MINUTES = int(os.environ.get("POST_NEWS_WINDOW_MINUTES", "90"))
 
-# API BiQuote
 BIQUOTE_BASE_URL = "https://biquote.io/api"
-
-# ==========================================
-# ÉTAT DES THREADS ET VERROUS
-# ==========================================
 
 _threads_started = False
 _threads_lock = threading.Lock()
@@ -97,7 +69,6 @@ def format_price(symbol, value):
 
 
 def get_zone_tolerance(symbol, atr):
-    """Tolérance calibrée selon l'actif et l'ATR M5."""
     sym = str(symbol or "").upper()
     atr_val = max(float(atr or 0.0), 0.0)
     if sym == "BTCUSD":
@@ -108,7 +79,6 @@ def get_zone_tolerance(symbol, atr):
 
 
 def get_min_zone_size(symbol, atr):
-    """Écarte les micro-zones pour garder des zones propres en M5."""
     sym = str(symbol or "").upper()
     atr_val = max(float(atr or 0.0), 0.0)
     if sym == "BTCUSD":
@@ -118,22 +88,70 @@ def get_min_zone_size(symbol, atr):
     return max(atr_val * 0.25, 0.00018)
 
 
+def get_sl_buffer(symbol, atr):
+    """Tampon anti-mèche ajouté au-delà du creux/sommet structurel en M5."""
+    sym = str(symbol or "").upper()
+    atr_val = max(float(atr or 0.0), 0.0)
+    if sym == "BTCUSD":
+        return max(atr_val * 0.35, 25.0)
+    if sym == "XAUUSD":
+        return max(atr_val * 0.35, 0.50)
+    return max(atr_val * 0.35, 0.00020)
+
+
 def get_min_tp1_distance(symbol, risk, atr):
-    """Distance minimale de TP1 adaptée à une exécution M5 ≤ 2 heures."""
+    """Distance minimale de TP1 adaptée à une exécution M5 tenue maximum 2 heures."""
     sym = str(symbol or "").upper()
     atr_val = max(float(atr or 0.0), 0.0)
     risk_val = max(float(risk or 0.0), 0.0)
     if sym == "BTCUSD":
-        min_pts = max(90.0, atr_val * 0.70)
+        min_pts = max(85.0, atr_val * 0.65)
     elif sym == "XAUUSD":
-        min_pts = max(1.20, atr_val * 0.70)
+        min_pts = max(1.10, atr_val * 0.65)
     else:
-        min_pts = max(0.0010, atr_val * 0.70)
-    return max(min_pts, risk_val * 1.0)
+        min_pts = max(0.0010, atr_val * 0.65)
+    return max(min_pts, risk_val * 1.1)
+
+
+def compute_structural_sl(symbol, df, direction, entry, candidate_zone, atr):
+    """
+    Calcule un SL ancré sur le creux/sommet structurel récent M5 + un tampon de volatilité,
+    tout en plafonnant l'excès de risque pour garder des cibles réalistes sous 2h.
+    """
+    sym = str(symbol or "").upper()
+    buf = get_sl_buffer(sym, atr)
+    recent_window = df.iloc[-12:-1]
+
+    if sym == "BTCUSD":
+        max_risk = max(atr * 2.2, 220.0)
+    elif sym == "XAUUSD":
+        max_risk = max(atr * 2.2, 3.50)
+    else:
+        max_risk = max(atr * 2.2, 0.0025)
+
+    if direction == "BUY":
+        swing_low = float(recent_window["low"].min()) if not recent_window.empty else float(df["low"].iloc[-2])
+        zone_low = float(candidate_zone.get("low_band", swing_low))
+        anchor_low = min(swing_low, zone_low)
+        sl = anchor_low - buf
+        if sl >= entry:
+            sl = entry - max(atr * 1.2, buf)
+        if (entry - sl) > max_risk:
+            sl = entry - max_risk
+        return sl
+
+    swing_high = float(recent_window["high"].max()) if not recent_window.empty else float(df["high"].iloc[-2])
+    zone_high = float(candidate_zone.get("high_band", swing_high))
+    anchor_high = max(swing_high, zone_high)
+    sl = anchor_high + buf
+    if sl <= entry:
+        sl = entry + max(atr * 1.2, buf)
+    if (sl - entry) > max_risk:
+        sl = entry + max_risk
+    return sl
 
 
 def is_symbol_in_cooldown(symbol, now_utc=None):
-    """Vérifie si l'actif a déjà un trade actif ou est en cooldown."""
     if now_utc is None:
         now_utc = datetime.now(timezone.utc)
     sym = str(symbol or "").upper()
@@ -156,7 +174,6 @@ def is_symbol_in_cooldown(symbol, now_utc=None):
 
 
 def mark_symbol_cooldown(symbol, now_utc=None):
-    """Enregistre l'horodatage du dernier signal M5 émis."""
     if now_utc is None:
         now_utc = datetime.now(timezone.utc)
     sym = str(symbol or "").upper()
@@ -166,7 +183,7 @@ def mark_symbol_cooldown(symbol, now_utc=None):
 
 
 # ==========================================
-# TELEGRAM — DIAGNOSTIC CONFIGURATION
+# TELEGRAM — DIAGNOSTIC & FONCTIONS
 # ==========================================
 
 def telegram_configuration_diagnostic():
@@ -212,10 +229,6 @@ def telegram_configuration_diagnostic():
         "channel_id_numeric": channel_id_numeric
     }
 
-
-# ==========================================
-# TELEGRAM
-# ==========================================
 
 def telegram_is_configured():
     return bool(TELEGRAM_TOKEN and TELEGRAM_CHANNEL_ID)
@@ -1103,41 +1116,6 @@ def get_economic_news_state(now_utc=None):
 
 
 # ==========================================
-# RECONNAISSANCE DES CHANDELIERS
-# ==========================================
-
-def detect_patterns(df):
-    if len(df) < 4:
-        return None
-    try:
-        c_open = float(df["open"].iloc[-2])
-        c_close = float(df["close"].iloc[-2])
-        c_high = float(df["high"].iloc[-2])
-        c_low = float(df["low"].iloc[-2])
-        p_open = float(df["open"].iloc[-3])
-        p_close = float(df["close"].iloc[-3])
-    except (ValueError, TypeError, KeyError):
-        return None
-
-    body = abs(c_close - c_open)
-    if body <= 0:
-        return None
-
-    if p_close < p_open and c_close > c_open and c_close >= p_open and c_open <= p_close:
-        return "AVALEMENT_HAUSSIER"
-    if p_close > p_open and c_close < c_open and c_close <= p_open and c_open >= p_close:
-        return "AVALEMENT_BAISSIER"
-
-    lower_shadow = min(c_open, c_close) - c_low
-    upper_shadow = c_high - max(c_open, c_close)
-    if c_close > c_open and lower_shadow >= (2 * body) and upper_shadow < (0.5 * body):
-        return "MARTEAU"
-    if c_close < c_open and upper_shadow >= (2 * body) and lower_shadow < (0.5 * body):
-        return "ETOILE_FILANTE"
-    return None
-
-
-# ==========================================
 # TENDANCE, LIQUIDITÉ & POLARITÉ
 # ==========================================
 
@@ -1203,20 +1181,20 @@ def extract_liquidity_pools(symbol, df, atr):
 def find_next_liquidity_target(symbol, pools, direction, entry_price, fallback_risk, atr):
     """Cibles calibrées pour une exécution M5 tenue maximum 2 heures."""
     min_tp1 = get_min_tp1_distance(symbol, fallback_risk, atr)
-    step = max(fallback_risk * 0.75, atr * 0.55, min_tp1 * 0.65)
+    step = max(fallback_risk * 0.70, atr * 0.55, min_tp1 * 0.60)
 
     bsl_above = sorted(p["level"] for p in pools if p["side"] == "BSL" and p["level"] >= (entry_price + min_tp1))
     ssl_below = sorted((p["level"] for p in pools if p["side"] == "SSL" and p["level"] <= (entry_price - min_tp1)), reverse=True)
 
     if direction == "BUY":
-        tp1 = bsl_above[0] if bsl_above else entry_price + max(fallback_risk, min_tp1)
+        tp1 = bsl_above[0] if bsl_above else entry_price + max(fallback_risk * 1.2, min_tp1)
         tp2 = max(tp1 + step, entry_price + 1.8 * max(fallback_risk, min_tp1 * 0.75))
-        tp3 = max(tp2 + step, entry_price + 2.6 * max(fallback_risk, min_tp1 * 0.75))
+        tp3 = max(tp2 + step, entry_price + 2.5 * max(fallback_risk, min_tp1 * 0.75))
         return tp1, tp2, tp3
 
-    tp1 = ssl_below[0] if ssl_below else entry_price - max(fallback_risk, min_tp1)
+    tp1 = ssl_below[0] if ssl_below else entry_price - max(fallback_risk * 1.2, min_tp1)
     tp2 = min(tp1 - step, entry_price - 1.8 * max(fallback_risk, min_tp1 * 0.75))
-    tp3 = min(tp2 - step, entry_price - 2.6 * max(fallback_risk, min_tp1 * 0.75))
+    tp3 = min(tp2 - step, entry_price - 2.5 * max(fallback_risk, min_tp1 * 0.75))
     return tp1, tp2, tp3
 
 
@@ -1243,7 +1221,6 @@ def detect_polarity_and_liquidity_setups(symbol, df, trend, market_filter):
     if len(history) < 25:
         return setups
 
-    # 1 & 2 : Polarité S <-> R
     for i in range(3, len(history) - 3):
         l_val = float(history["low"].iloc[i])
         if l_val <= float(history["low"].iloc[i-3:i+4].min()):
@@ -1273,7 +1250,6 @@ def detect_polarity_and_liquidity_setups(symbol, df, trend, market_filter):
                     })
                     break
 
-    # 3 : Order Block cassé -> Retest
     for i in range(len(history) - 25, len(history) - 2):
         if i < 1:
             continue
@@ -1309,7 +1285,6 @@ def detect_polarity_and_liquidity_setups(symbol, df, trend, market_filter):
                 })
                 break
 
-    # 4 : FVG traversé -> IFVG retesté
     for i in range(1, len(history) - 2):
         h_prev = float(history["high"].iloc[i - 1])
         l_prev = float(history["low"].iloc[i - 1])
@@ -1345,7 +1320,6 @@ def detect_polarity_and_liquidity_setups(symbol, df, trend, market_filter):
                     })
                     break
 
-    # 5 : Balayage poche de liquidité (SSL / BSL)
     pools = extract_liquidity_pools(symbol, df, atr)
     for pool in pools:
         lvl = pool["level"]
@@ -1636,7 +1610,7 @@ def scan_market_m5(symbol):
                 continue
             if direction == "SELL" and trend == "BULLISH":
                 continue
-            min_score = 2 if (priority_session or news_state["post_news_active"]) else 3
+            min_score = 3 if trend == "NEUTRAL" else (2 if (priority_session or news_state["post_news_active"]) else 3)
             if int(item.get("score", 0)) >= min_score:
                 candidates.append(item)
 
@@ -1651,23 +1625,12 @@ def scan_market_m5(symbol):
         if atr <= 0:
             atr = max(float(last_candle["high"]) - float(last_candle["low"]), entry * 0.001)
 
-        tol = get_zone_tolerance(symbol, atr)
         pools = extract_liquidity_pools(symbol, df_m5, atr)
-
-        if direction == "BUY":
-            structural_low = min(float(last_candle["low"]), float(candidate["zone"].get("low_band", last_candle["low"])))
-            sl = structural_low - max(atr * 0.25, tol * 0.75)
-            risk = entry - sl
-            if risk <= 0:
-                return
-            tp1, tp2, tp3 = find_next_liquidity_target(symbol, pools, "BUY", entry, risk, atr)
-        else:
-            structural_high = max(float(last_candle["high"]), float(candidate["zone"].get("high_band", last_candle["high"])))
-            sl = structural_high + max(atr * 0.25, tol * 0.75)
-            risk = sl - entry
-            if risk <= 0:
-                return
-            tp1, tp2, tp3 = find_next_liquidity_target(symbol, pools, "SELL", entry, risk, atr)
+        sl = compute_structural_sl(symbol, df_m5, direction, entry, candidate["zone"], atr)
+        risk = abs(entry - sl)
+        if risk <= 0:
+            return
+        tp1, tp2, tp3 = find_next_liquidity_target(symbol, pools, direction, entry, risk, atr)
 
         indicators = {k: market_filter[k] for k in ["ema20", "ema50", "rsi14", "atr14", "adx14"]}
         indicators["trend"] = trend
@@ -1845,7 +1808,6 @@ def track_active_trades():
                             trades_to_delete.append(t_id)
                             continue
 
-                    # Clôture automatique si la durée de vie atteint 2 heures maximum
                     if max_close_dt is not None and now_utc >= max_close_dt:
                         time_pips = calculate_pips(symbol, direction, entry, current_price)
                         close_trade_in_history(t_id, "TIME_LIMIT_2H", current_price)
@@ -1899,9 +1861,6 @@ def main_scheduler():
 # ==========================================
 
 app = Flask(__name__)
-
-_threads_started = False
-_threads_lock = threading.Lock()
 
 
 def start_trading_threads():
