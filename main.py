@@ -35,13 +35,16 @@ TELEGRAM_OWNER_ID = os.environ.get(
     "5459538739"
 ).strip()
 
-# Les 4 actifs surveillés
+# Les actifs surveillés (modifiable via WATCHED_SYMBOLS, ex: "BTCUSD,XAUUSD")
+_raw_symbols = os.environ.get(
+    "WATCHED_SYMBOLS",
+    "BTCUSD,XAUUSD,EURUSD,GBPUSD"
+).strip()
 SYMBOLS = [
-    "BTCUSD",
-    "XAUUSD",
-    "EURUSD",
-    "GBPUSD"
-]
+    s.strip().upper()
+    for s in _raw_symbols.split(",")
+    if s.strip()
+] or ["BTCUSD", "XAUUSD"]
 
 # Répertoire de persistance et fichiers locaux
 DATA_DIR = os.environ.get("DATA_DIR", ".").strip() or "."
@@ -56,10 +59,19 @@ TRADES_FILE = data_path("active_trades.json")
 SIGNALS_FILE = data_path("processed_signals.json")
 TRADE_HISTORY_FILE = data_path("trade_history.json")
 WEEKLY_REPORTS_FILE = data_path("weekly_reports.json")
+NEWS_ALERTS_FILE = data_path("sent_news_alerts.json")
 
 # Opportunités M15 en attente de confirmation M5
 OPPORTUNITIES_FILE = data_path("pending_opportunities.json")
 OPPORTUNITY_TTL_MINUTES = int(os.environ.get("OPPORTUNITY_TTL_MINUTES", "45"))
+
+# Configuration calendrier économique (NFP, PPI, etc.)
+ECONOMIC_CALENDAR_URL = os.environ.get("ECONOMIC_CALENDAR_URL", "").strip()
+ECONOMIC_EVENTS_JSON = os.environ.get("ECONOMIC_EVENTS_JSON", "").strip()
+NEWS_ALERT_LEAD_MINUTES = int(os.environ.get("NEWS_ALERT_LEAD_MINUTES", "30"))
+NEWS_BLACKOUT_BEFORE_MIN = int(os.environ.get("NEWS_BLACKOUT_BEFORE_MIN", "5"))
+NEWS_BLACKOUT_AFTER_MIN = int(os.environ.get("NEWS_BLACKOUT_AFTER_MIN", "10"))
+POST_NEWS_WINDOW_MINUTES = int(os.environ.get("POST_NEWS_WINDOW_MINUTES", "90"))
 
 # API BiQuote
 BIQUOTE_BASE_URL = "https://biquote.io/api"
@@ -80,6 +92,19 @@ def format_price(symbol, value):
         return str(value)
     digits = 2 if str(symbol or "").upper() in ("BTCUSD", "XAUUSD") else 5
     return f"{num:.{digits}f}"
+
+
+def get_zone_tolerance(symbol, atr):
+    """Tolérance calibrée au millimètre selon l'actif et l'ATR."""
+    sym = str(symbol or "").upper()
+    atr_val = max(float(atr or 0.0), 0.0)
+    if sym == "BTCUSD":
+        base_tol = max(atr_val * 0.12, 15.0)
+    elif sym == "XAUUSD":
+        base_tol = max(atr_val * 0.12, 0.35)
+    else:
+        base_tol = max(atr_val * 0.12, 0.00015)
+    return base_tol
 
 
 # ==========================================
@@ -724,7 +749,7 @@ def get_active_signals_message():
 
 def get_watched_pairs_message():
     """
-    Affiche les quatre actifs.
+    Affiche les actifs et la stratégie active.
     """
 
     lines = [
@@ -742,11 +767,12 @@ def get_watched_pairs_message():
         "",
         "Analyse : M15",
         "Confirmation : M5 (rejet + BOS/CHoCH)",
-        "Setup : rebonds + AMD/liquidité",
+        "Stratégie : Tendance + Liquidité (BSL/SSL) + Polarité (OB cassé, IFVG, S↔R)",
+        "Macro : Annonces NFP / PPI / USD (alerte + pause + filtre post-annonce)",
         "Sessions prioritaires : Londres / New York",
         "",
         "Indicateurs : EMA20/EMA50, RSI14, ATR14, ADX14",
-        "Filtre : contextuel/contributif"
+        "Filtre : tendance + polarité + liquidité"
     ])
 
     return "\n".join(lines)
@@ -782,9 +808,10 @@ def get_bot_status_message():
         "📐 RSI14",
         "📐 ATR14",
         "📐 ADX14",
-        "🧭 Filtre contextuel : actif",
+        "🧭 Tendance + Polarité (OB cassé, IFVG, S↔R) : actifs",
         "🕒 Timeframes actifs : M15 / M5",
-        "💧 AMD et balayages de liquidité : actifs",
+        "💧 Poches de liquidité (BSL/SSL) : actives",
+        "📰 Filtre annonces (NFP/PPI) : actif",
         ""
     ]
 
@@ -1850,7 +1877,7 @@ def load_json(filename):
 
             return {}
 
-        try:
+        try
 
             with open(
                 filename,
@@ -1889,7 +1916,7 @@ def save_json(
 
     with _json_lock:
 
-        try:
+        try
 
             with open(
                 tmp_path,
@@ -2162,6 +2189,155 @@ def fetch_biquote_live_price(
     return None
 
 # ==========================================
+# ANNONCES ÉCONOMIQUES (NFP, PPI, ETC.)
+# ==========================================
+
+def load_economic_events():
+    """
+    Charge les événements économiques depuis ECONOMIC_EVENTS_JSON
+    ou ECONOMIC_CALENDAR_URL. Ne bloque jamais le bot si absent.
+    """
+    raw_events = []
+
+    if ECONOMIC_EVENTS_JSON:
+        try:
+            parsed = json.loads(ECONOMIC_EVENTS_JSON)
+            if isinstance(parsed, list):
+                raw_events.extend(parsed)
+        except Exception as e:
+            logging.warning(f"ECONOMIC_EVENTS_JSON invalide : {e}")
+
+    if ECONOMIC_CALENDAR_URL:
+        try:
+            resp = requests.get(ECONOMIC_CALENDAR_URL, timeout=10)
+            if resp.status_code == 200:
+                payload = resp.json()
+                if isinstance(payload, list):
+                    raw_events.extend(payload)
+                elif isinstance(payload, dict) and isinstance(payload.get("events"), list):
+                    raw_events.extend(payload["events"])
+        except Exception as e:
+            logging.warning(f"Calendrier économique distant indisponible : {e}")
+
+    events = []
+    for item in raw_events:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or item.get("event") or "Événement macro").strip()
+        currency = str(item.get("currency") or "USD").strip().upper()
+        impact = str(item.get("impact") or "HIGH").strip().upper()
+        dt = parse_utc_datetime(item.get("time") or item.get("scheduled_at") or item.get("timestamp"))
+        if dt is None:
+            continue
+        if impact not in ("HIGH", "MEDIUM"):
+            continue
+        if currency not in ("USD", "BTC", "ALL"):
+            continue
+        events.append({
+            "id": str(item.get("id") or f"{title}_{dt.isoformat()}"),
+            "title": title,
+            "currency": currency,
+            "impact": impact,
+            "scheduled_at": dt
+        })
+
+    return events
+
+
+def check_economic_news_alerts(now_utc=None):
+    """
+    Envoie une notification avant une annonce économique importante
+    (NFP, PPI, etc.) avec l'heure exacte, sans bloquer les autres modules.
+    """
+    if now_utc is None:
+        now_utc = datetime.now(timezone.utc)
+
+    events = load_economic_events()
+    if not events:
+        return
+
+    sent_alerts = load_json(NEWS_ALERTS_FILE)
+    lead_delta = timedelta(minutes=max(NEWS_ALERT_LEAD_MINUTES, 1))
+    updated = False
+
+    for ev in events:
+        alert_key = f"{ev['id']}_{ev['scheduled_at'].isoformat()}"
+        if alert_key in sent_alerts:
+            continue
+        delta = ev["scheduled_at"] - now_utc
+        if timedelta(seconds=0) <= delta <= lead_delta:
+            msg = (
+                f"📰 *ANNONCE ÉCONOMIQUE À VENIR*\n"
+                f"━━━━━━━━━━━━━━━━━━\n"
+                f"📌 Événement : {ev['title']} ({ev['currency']})\n"
+                f"⚡ Impact : {ev['impact']}\n"
+                f"🕒 Heure exacte : {ev['scheduled_at'].strftime('%Y-%m-%d %H:%M UTC')}\n"
+                f"💹 Actifs ciblés : {', '.join(SYMBOLS)}\n"
+                f"━━━━━━━━━━━━━━━━━━\n"
+                f"⏳ Mode prudence pendant la publication, puis recherche d'opportunité "
+                f"(tendance + liquidité + polarité) uniquement si les conditions sont réunies."
+            )
+            sent_channel = send_telegram_message(msg)
+            if not telegram_is_configured():
+                send_telegram_owner_message(msg)
+            if sent_channel or telegram_owner_is_configured():
+                sent_alerts[alert_key] = {
+                    "title": ev["title"],
+                    "scheduled_at": ev["scheduled_at"].isoformat(),
+                    "sent_at": now_utc.isoformat()
+                }
+                updated = True
+
+    if updated:
+        save_json(NEWS_ALERTS_FILE, sent_alerts)
+
+
+def get_economic_news_state(now_utc=None):
+    """
+    Retourne l'état macro autour des annonces :
+    - in_blackout : True pendant la fenêtre de choc autour de la publication
+    - post_news_active : True dans la fenêtre suivant l'annonce (recherche d'opportunité structurée)
+    - active_event : événement concerné si applicable
+    """
+    if now_utc is None:
+        now_utc = datetime.now(timezone.utc)
+
+    events = load_economic_events()
+    before_delta = timedelta(minutes=max(NEWS_BLACKOUT_BEFORE_MIN, 0))
+    after_delta = timedelta(minutes=max(NEWS_BLACKOUT_AFTER_MIN, 0))
+    post_delta = timedelta(minutes=max(POST_NEWS_WINDOW_MINUTES, 15))
+
+    for ev in events:
+        if ev["impact"] != "HIGH":
+            continue
+        start_blackout = ev["scheduled_at"] - before_delta
+        end_blackout = ev["scheduled_at"] + after_delta
+        if start_blackout <= now_utc <= end_blackout:
+            return {
+                "in_blackout": True,
+                "post_news_active": False,
+                "event": ev
+            }
+
+    for ev in events:
+        if ev["impact"] != "HIGH":
+            continue
+        end_blackout = ev["scheduled_at"] + after_delta
+        end_post = ev["scheduled_at"] + post_delta
+        if end_blackout < now_utc <= end_post:
+            return {
+                "in_blackout": False,
+                "post_news_active": True,
+                "event": ev
+            }
+
+    return {
+        "in_blackout": False,
+        "post_news_active": False,
+        "event": None
+    }
+
+# ==========================================
 # RECONNAISSANCE DES CHANDELIERS
 # ==========================================
 
@@ -2258,6 +2434,288 @@ def detect_patterns(
         return "ETOILE_FILANTE"
 
     return None
+
+# ==========================================
+# TENDANCE, LIQUIDITÉ & POLARITÉ
+# (OB CASSÉ, IFVG, S↔R)
+# ==========================================
+
+def determine_market_trend(df, market_filter):
+    """
+    Détermine la tendance structurelle + indicateurs :
+    - BULLISH : tendance haussière confirmée
+    - BEARISH : tendance baissière confirmée
+    - NEUTRAL : marché peu directionnel / range
+    """
+    if df is None or len(df) < 30 or market_filter is None:
+        return "NEUTRAL"
+
+    candle = df.iloc[-2]
+    close_price = float(candle["close"])
+    ema20 = float(market_filter["ema20"])
+    ema50 = float(market_filter["ema50"])
+    adx14 = float(market_filter["adx14"])
+
+    recent_highs = df["high"].iloc[-20:-2]
+    recent_lows = df["low"].iloc[-20:-2]
+    first_half_high = float(recent_highs.iloc[:len(recent_highs)//2].max())
+    second_half_high = float(recent_highs.iloc[len(recent_highs)//2:].max())
+    first_half_low = float(recent_lows.iloc[:len(recent_lows)//2].min())
+    second_half_low = float(recent_lows.iloc[len(recent_lows)//2:].min())
+
+    bull_struct = (second_half_high >= first_half_high) and (second_half_low >= first_half_low)
+    bear_struct = (second_half_high <= first_half_high) and (second_half_low <= first_half_low)
+
+    bull_score = int(bull_struct) + int(ema20 > ema50) + int(close_price > ema50)
+    bear_score = int(bear_struct) + int(ema20 < ema50) + int(close_price < ema50)
+
+    if bull_score >= 2 and adx14 >= 16:
+        return "BULLISH"
+    if bear_score >= 2 and adx14 >= 16:
+        return "BEARISH"
+    return "NEUTRAL"
+
+
+def extract_liquidity_pools(symbol, df, atr):
+    """
+    Cartographie les poches de liquidité :
+    - BSL (Buy-Side Liquidity) au-dessus des sommets / Equal Highs
+    - SSL (Sell-Side Liquidity) sous les creux / Equal Lows
+    """
+    pools = []
+    if df is None or len(df) < 15:
+        return pools
+
+    tol = get_zone_tolerance(symbol, atr)
+    window = df.iloc[-60:-1]
+
+    swing_highs = []
+    swing_lows = []
+
+    for i in range(2, len(window) - 2):
+        h = float(window["high"].iloc[i])
+        l = float(window["low"].iloc[i])
+        if h >= float(window["high"].iloc[i-2:i+3].max()):
+            swing_highs.append(h)
+        if l <= float(window["low"].iloc[i-2:i+3].min()):
+            swing_lows.append(l)
+
+    for h in swing_highs:
+        eq_count = sum(1 for other in swing_highs if abs(other - h) <= tol)
+        pools.append({
+            "side": "BSL",
+            "level": h,
+            "is_equal": eq_count >= 2,
+            "tolerance": tol
+        })
+
+    for l in swing_lows:
+        eq_count = sum(1 for other in swing_lows if abs(other - l) <= tol)
+        pools.append({
+            "side": "SSL",
+            "level": l,
+            "is_equal": eq_count >= 2,
+            "tolerance": tol
+        })
+
+    return pools
+
+
+def find_next_liquidity_target(pools, direction, entry_price, fallback_risk, atr):
+    """
+    Cible la prochaine poche de liquidité dans le sens du trade
+    pour TP1 / TP2 / TP3, avec un repli propre basé sur le risque.
+    """
+    bsl_above = sorted(
+        p["level"] for p in pools if p["side"] == "BSL" and p["level"] > entry_price
+    )
+    ssl_below = sorted(
+        (p["level"] for p in pools if p["side"] == "SSL" and p["level"] < entry_price),
+        reverse=True
+    )
+
+    if direction == "BUY":
+        tp1 = bsl_above[0] if bsl_above else entry_price + fallback_risk
+        tp2 = bsl_above[1] if len(bsl_above) > 1 else max(tp1 + atr * 0.5, entry_price + 2.0 * fallback_risk)
+        tp3 = bsl_above[2] if len(bsl_above) > 2 else max(tp2 + atr * 0.5, entry_price + 3.0 * fallback_risk)
+        return tp1, tp2, tp3
+
+    tp1 = ssl_below[0] if ssl_below else entry_price - fallback_risk
+    tp2 = ssl_below[1] if len(ssl_below) > 1 else min(tp1 - atr * 0.5, entry_price - 2.0 * fallback_risk)
+    tp3 = ssl_below[2] if len(ssl_below) > 2 else min(tp2 - atr * 0.5, entry_price - 3.0 * fallback_risk)
+    return tp1, tp2, tp3
+
+
+def detect_polarity_and_liquidity_setups(symbol, df, trend, market_filter):
+    """
+    Détecte les opportunités alignées avec la tendance et la polarité :
+    1. Support cassé -> Résistance retestée (SELL)
+    2. Résistance cassée -> Support retesté (BUY)
+    3. Order Block cassé -> Retest (BROKEN_OB)
+    4. FVG traversé -> IFVG retesté (IFVG)
+    5. Balayage de poche de liquidité (BSL/SSL) avec réaction dans la tendance
+    """
+    setups = []
+    if df is None or len(df) < 35:
+        return setups
+
+    last = df.iloc[-2]
+    c_open = float(last["open"])
+    c_close = float(last["close"])
+    c_high = float(last["high"])
+    c_low = float(last["low"])
+
+    atr = float(last.get("atr14", 0.0) or 0.0)
+    if atr <= 0:
+        atr = float((df["high"] - df["low"]).rolling(14).mean().iloc[-1] or 0.0)
+    if atr <= 0:
+        return setups
+
+    tol = get_zone_tolerance(symbol, atr)
+    history = df.iloc[:-2]
+    if len(history) < 25:
+        return setups
+
+    # --- 1 & 2 : Polarité Support <-> Résistance (cassure par clôture + retest) ---
+    for i in range(3, len(history) - 3):
+        # Support historique : creux local
+        l_val = float(history["low"].iloc[i])
+        if l_val <= float(history["low"].iloc[i-3:i+4].min()):
+            after = history.iloc[i+1:]
+            # Cassé à la baisse par clôture -> devient Résistance
+            if not after.empty and float(after["close"].min()) < (l_val - tol * 0.25):
+                # Retest par la bougie actuelle dans le sens SELL
+                if trend != "BULLISH" and c_high >= (l_val - tol) and c_close <= (l_val + tol) and c_close < c_open:
+                    setups.append({
+                        "direction": "SELL",
+                        "pattern": "SUPPORT_CASSE_RETEST_RESISTANCE",
+                        "setup_type": "POLARITE_S_VERS_R",
+                        "zone": {"level": l_val, "low_band": l_val - tol, "high_band": l_val + tol},
+                        "score": market_filter["sell_score"]
+                    })
+                    break
+
+        # Résistance historique : sommet local
+        h_val = float(history["high"].iloc[i])
+        if h_val >= float(history["high"].iloc[i-3:i+4].max()):
+            after = history.iloc[i+1:]
+            # Cassée à la hausse par clôture -> devient Support
+            if not after.empty and float(after["close"].max()) > (h_val + tol * 0.25):
+                # Retest par la bougie actuelle dans le sens BUY
+                if trend != "BEARISH" and c_low <= (h_val + tol) and c_close >= (h_val - tol) and c_close > c_open:
+                    setups.append({
+                        "direction": "BUY",
+                        "pattern": "RESISTANCE_CASSEE_RETEST_SUPPORT",
+                        "setup_type": "POLARITE_R_VERS_S",
+                        "zone": {"level": h_val, "low_band": h_val - tol, "high_band": h_val + tol},
+                        "score": market_filter["buy_score"]
+                    })
+                    break
+
+    # --- 3 : Order Block cassé -> Retest (BROKEN_OB) ---
+    for i in range(len(history) - 25, len(history) - 2):
+        if i < 1:
+            continue
+        o_i = float(history["open"].iloc[i])
+        c_i = float(history["close"].iloc[i])
+        h_i = float(history["high"].iloc[i])
+        l_i = float(history["low"].iloc[i])
+        after = history.iloc[i+1:]
+        if after.empty:
+            continue
+
+        # OB baissier (bougie baissière suivie d'impulsion) traversé à la hausse -> devient support d'OB cassé
+        if c_i < o_i and float(after["close"].max()) > (h_i + tol * 0.25):
+            if trend != "BEARISH" and c_low <= (h_i + tol) and c_close >= (l_i - tol) and c_close > c_open:
+                setups.append({
+                    "direction": "BUY",
+                    "pattern": "OB_BAISSIER_CASSE_RETEST",
+                    "setup_type": "BROKEN_OB",
+                    "zone": {"level": (l_i + h_i) / 2.0, "low_band": l_i - tol, "high_band": h_i + tol},
+                    "score": market_filter["buy_score"]
+                })
+                break
+
+        # OB haussier (bougie haussière suivie d'impulsion) traversé à la baisse -> devient résistance d'OB cassé
+        if c_i > o_i and float(after["close"].min()) < (l_i - tol * 0.25):
+            if trend != "BULLISH" and c_high >= (l_i - tol) and c_close <= (h_i + tol) and c_close < c_open:
+                setups.append({
+                    "direction": "SELL",
+                    "pattern": "OB_HAUSSIER_CASSE_RETEST",
+                    "setup_type": "BROKEN_OB",
+                    "zone": {"level": (l_i + h_i) / 2.0, "low_band": l_i - tol, "high_band": h_i + tol},
+                    "score": market_filter["sell_score"]
+                })
+                break
+
+    # --- 4 : FVG traversé -> IFVG retesté ---
+    for i in range(1, len(history) - 2):
+        h_prev = float(history["high"].iloc[i - 1])
+        l_prev = float(history["low"].iloc[i - 1])
+        h_next = float(history["high"].iloc[i + 1])
+        l_next = float(history["low"].iloc[i + 1])
+        after = history.iloc[i+2:]
+        if after.empty:
+            continue
+
+        # FVG haussier (gap entre high[i-1] et low[i+1]) traversé à la baisse -> IFVG baissier
+        if l_next > h_prev:
+            gap_low, gap_high = h_prev, l_next
+            if float(after["close"].min()) < (gap_low - tol * 0.25):
+                if trend != "BULLISH" and c_high >= (gap_low - tol) and c_close <= (gap_high + tol) and c_close < c_open:
+                    setups.append({
+                        "direction": "SELL",
+                        "pattern": "FVG_TRAVERSE_IFVG_RETEST",
+                        "setup_type": "IFVG",
+                        "zone": {"level": (gap_low + gap_high) / 2.0, "low_band": gap_low - tol, "high_band": gap_high + tol},
+                        "score": market_filter["sell_score"]
+                    })
+                    break
+
+        # FVG baissier (gap entre high[i+1] et low[i-1]) traversé à la hausse -> IFVG haussier
+        if h_next < l_prev:
+            gap_low, gap_high = h_next, l_prev
+            if float(after["close"].max()) > (gap_high + tol * 0.25):
+                if trend != "BEARISH" and c_low <= (gap_high + tol) and c_close >= (gap_low - tol) and c_close > c_open:
+                    setups.append({
+                        "direction": "BUY",
+                        "pattern": "FVG_TRAVERSE_IFVG_RETEST",
+                        "setup_type": "IFVG",
+                        "zone": {"level": (gap_low + gap_high) / 2.0, "low_band": gap_low - tol, "high_band": gap_high + tol},
+                        "score": market_filter["buy_score"]
+                    })
+                    break
+
+    # --- 5 : Balayage de poche de liquidité (SSL / BSL) avec alignement tendance ---
+    pools = extract_liquidity_pools(symbol, df, atr)
+    for pool in pools:
+        lvl = pool["level"]
+        if pool["side"] == "SSL" and trend != "BEARISH":
+            # Sweep du SSL sous le niveau avec clôture au-dessus et réaction haussière
+            if c_low <= (lvl + tol * 0.25) and c_close > lvl and c_close > c_open:
+                setups.append({
+                    "direction": "BUY",
+                    "pattern": "SWEEP_SSL_REACTION",
+                    "setup_type": "LIQUIDITE_SSL",
+                    "zone": {"level": lvl, "low_band": min(c_low, lvl - tol), "high_band": max(c_close, lvl + tol)},
+                    "score": market_filter["buy_score"]
+                })
+                break
+
+        if pool["side"] == "BSL" and trend != "BULLISH":
+            # Sweep du BSL au-dessus du niveau avec clôture en dessous et réaction baissière
+            if c_high >= (lvl - tol * 0.25) and c_close < lvl and c_close < c_open:
+                setups.append({
+                    "direction": "SELL",
+                    "pattern": "SWEEP_BSL_REACTION",
+                    "setup_type": "LIQUIDITE_BSL",
+                    "zone": {"level": lvl, "low_band": min(c_close, lvl - tol), "high_band": max(c_high, lvl + tol)},
+                    "score": market_filter["sell_score"]
+                })
+                break
+
+    return setups
+
 
 # ==========================================
 # EXTRACTION DES ZONES M15
@@ -2767,7 +3225,7 @@ def evaluate_market_filter(
     }
 
 # ==========================================
-# AMD, LIQUIDITÉ ET SESSIONS
+# SESSIONS
 # ==========================================
 
 def get_trading_session():
@@ -2784,24 +3242,6 @@ def get_trading_session():
         return "NEW YORK", True
     return "HORS SESSION PRIORITAIRE", False
 
-def detect_m15_liquidity_sweep(df):
-    if df is None or len(df) < 25:
-        return None
-    candle = df.iloc[-2]
-    prior = df.iloc[-22:-2]
-    if len(prior) < 15:
-        return None
-    prior_high = float(prior["high"].max())
-    prior_low = float(prior["low"].min())
-    high = float(candle["high"])
-    low = float(candle["low"])
-    close = float(candle["close"])
-    open_price = float(candle["open"])
-    if low < prior_low and close > prior_low and close > open_price:
-        return {"direction": "BUY", "pattern": "AMD_SWEEP_LIQUIDITE_BAISSIERE", "level": prior_low, "range_high": prior_high, "range_low": prior_low}
-    if high > prior_high and close < prior_high and close < open_price:
-        return {"direction": "SELL", "pattern": "AMD_SWEEP_LIQUIDITE_HAUSSIERE", "level": prior_high, "range_high": prior_high, "range_low": prior_low}
-    return None
 
 def detect_m5_structure_break(df, direction):
     if df is None or len(df) < 6:
@@ -2832,8 +3272,9 @@ def create_pending_opportunity(
     indicators,
     zone,
     candle_id,
-    setup_type="REBOND_CLASSIQUE",
-    session=None
+    setup_type="LIQUIDITE_POLARITE",
+    session=None,
+    trend="NEUTRAL"
 ):
     """
     Enregistre l'opportunité M15 pour qu'elle soit
@@ -2859,6 +3300,7 @@ def create_pending_opportunity(
         "direction": direction,
         "pattern": pattern,
         "setup_type": setup_type,
+        "trend": trend,
         "session": session or get_trading_session()[0],
         "entry_price": entry,
         "initial_sl": sl,
@@ -2889,7 +3331,7 @@ def create_pending_opportunity(
     return candidate_id
 
 # ==========================================
-# ANALYSE M15
+# ANALYSE M15 — NOUVELLE STRATÉGIE
 # ==========================================
 
 def scan_market_m15(
@@ -2897,7 +3339,14 @@ def scan_market_m15(
 ):
     logging.info(f"Analyse M15 pour {symbol}...")
     try:
-        df_m15 = fetch_biquote_ohlcv(symbol, timeframe="15m", count=120)
+        now_utc = datetime.now(timezone.utc)
+        news_state = get_economic_news_state(now_utc)
+        if news_state["in_blackout"]:
+            ev_title = news_state["event"]["title"] if news_state.get("event") else "Annonce"
+            logging.info(f"{symbol}: pause annonce économique en cours ({ev_title}).")
+            return
+
+        df_m15 = fetch_biquote_ohlcv(symbol, timeframe="15m", count=140)
         if df_m15.empty or len(df_m15) < 50:
             logging.warning(f"Données M15 insuffisantes pour {symbol}.")
             return
@@ -2915,45 +3364,27 @@ def scan_market_m15(
         if candle_id in processed_signals:
             return
 
-        supports, resistances = get_m15_zones(symbol, df_m15)
-        pattern = detect_patterns(df_m15)
-        sweep = detect_m15_liquidity_sweep(df_m15)
+        trend = determine_market_trend(df_m15, market_filter)
         session, priority_session = get_trading_session()
+        raw_setups = detect_polarity_and_liquidity_setups(symbol, df_m15, trend, market_filter)
+
         candidates = []
+        for item in raw_setups:
+            direction = item["direction"]
+            # Exige l'alignement strict avec la tendance lorsqu'elle est définie
+            if direction == "BUY" and trend == "BEARISH":
+                continue
+            if direction == "SELL" and trend == "BULLISH":
+                continue
 
-        if sweep:
-            direction = sweep["direction"]
-            score = market_filter["buy_score"] if direction == "BUY" else market_filter["sell_score"]
-            minimum_sweep_score = 1 if priority_session else 2
-            if score >= minimum_sweep_score:
-                candidates.append({
-                    "direction": direction,
-                    "pattern": sweep["pattern"],
-                    "setup_type": "AMD_LIQUIDITE",
-                    "zone": {"level": sweep["level"], "low_band": sweep["range_low"], "high_band": sweep["range_high"]},
-                    "score": score
-                })
-
-        if pattern in ["AVALEMENT_HAUSSIER", "MARTEAU"]:
-            if market_filter["buy_score"] >= 2:
-                for support in supports:
-                    if float(last_candle["low"]) <= support["high_band"] and float(last_candle["close"]) >= support["low_band"]:
-                        candidates.append({"direction": "BUY", "pattern": pattern, "setup_type": "REBOND_CLASSIQUE", "zone": support, "score": market_filter["buy_score"]})
-                        break
-
-        if pattern in ["AVALEMENT_BAISSIER", "ETOILE_FILANTE"]:
-            if market_filter["sell_score"] >= 2:
-                for resistance in resistances:
-                    if float(last_candle["high"]) >= resistance["low_band"] and float(last_candle["close"]) <= resistance["high_band"]:
-                        candidates.append({"direction": "SELL", "pattern": pattern, "setup_type": "REBOND_CLASSIQUE", "zone": resistance, "score": market_filter["sell_score"]})
-                        break
+            score = int(item.get("score", 0))
+            min_score = 1 if (priority_session or news_state["post_news_active"]) else 2
+            if score >= min_score:
+                candidates.append(item)
 
         if not candidates:
-            logging.info(f"Aucun rebond ou sweep M15 valide pour {symbol}.")
+            logging.info(f"Aucune opportunité valide (tendance/liquidité/polarité) pour {symbol}.")
             return
-
-        if not priority_session:
-            logging.info(f"{symbol}: setup valide hors session prioritaire; conservé sous confirmation stricte M5.")
 
         candidate = candidates[0]
         direction = candidate["direction"]
@@ -2962,31 +3393,65 @@ def scan_market_m15(
         if atr <= 0:
             atr = max(float(last_candle["high"]) - float(last_candle["low"]), entry * 0.001)
 
+        tol = get_zone_tolerance(symbol, atr)
+        pools = extract_liquidity_pools(symbol, df_m15, atr)
+
         if direction == "BUY":
             structural_low = min(float(last_candle["low"]), float(candidate["zone"].get("low_band", last_candle["low"])))
-            sl = structural_low - max(atr * 0.15, entry * 0.0002)
+            sl = structural_low - max(atr * 0.15, tol * 0.5)
             risk = entry - sl
-            tp1, tp2, tp3 = entry + risk, entry + 2 * risk, entry + 3 * risk
+            if risk <= 0:
+                return
+            tp1, tp2, tp3 = find_next_liquidity_target(pools, "BUY", entry, risk, atr)
+            # Garantie de cohérence pour TP1/TP2/TP3 au-dessus de l'entrée
+            if tp1 <= entry:
+                tp1 = entry + risk
+            if tp2 <= tp1:
+                tp2 = tp1 + risk
+            if tp3 <= tp2:
+                tp3 = tp2 + risk
         else:
             structural_high = max(float(last_candle["high"]), float(candidate["zone"].get("high_band", last_candle["high"])))
-            sl = structural_high + max(atr * 0.15, entry * 0.0002)
+            sl = structural_high + max(atr * 0.15, tol * 0.5)
             risk = sl - entry
-            tp1, tp2, tp3 = entry - risk, entry - 2 * risk, entry - 3 * risk
-
-        if risk <= 0:
-            return
+            if risk <= 0:
+                return
+            tp1, tp2, tp3 = find_next_liquidity_target(pools, "SELL", entry, risk, atr)
+            if tp1 >= entry:
+                tp1 = entry - risk
+            if tp2 >= tp1:
+                tp2 = tp1 - risk
+            if tp3 >= tp2:
+                tp3 = tp2 - risk
 
         indicators = {key: market_filter[key] for key in ["ema20", "ema50", "rsi14", "atr14", "adx14"]}
+        indicators["trend"] = trend
+        if news_state["post_news_active"] and news_state.get("event"):
+            indicators["post_news_event"] = news_state["event"]["title"]
+
         candidate_id = create_pending_opportunity(
-            symbol=symbol, direction=direction, pattern=candidate["pattern"],
-            entry=entry, sl=sl, tp1=tp1, tp2=tp2, tp3=tp3,
-            filter_score=candidate["score"], indicators=indicators,
-            zone=candidate["zone"], candle_id=candle_id,
-            setup_type=candidate["setup_type"], session=session
+            symbol=symbol,
+            direction=direction,
+            pattern=candidate["pattern"],
+            entry=entry,
+            sl=sl,
+            tp1=tp1,
+            tp2=tp2,
+            tp3=tp3,
+            filter_score=candidate["score"],
+            indicators=indicators,
+            zone=candidate["zone"],
+            candle_id=candle_id,
+            setup_type=candidate["setup_type"],
+            session=session,
+            trend=trend
         )
         processed_signals[candle_id] = candidate_id
         save_json(SIGNALS_FILE, processed_signals)
-        logging.info(f"Opportunité {candidate['setup_type']} {direction} M15 créée: {candidate_id}; session={session}.")
+        logging.info(
+            f"Opportunité {candidate['setup_type']} ({trend}) {direction} M15 créée: "
+            f"{candidate_id}; session={session}."
+        )
 
     except Exception as e:
         logging.exception(f"Erreur scan_market_m15 {symbol}: {e}")
@@ -3136,7 +3601,8 @@ def finalize_pending_opportunity(
         "tp3": tp3,
         "status": "ACTIVE",
         "pattern": pattern,
-        "setup_type": opportunity.get("setup_type", "REBOND_CLASSIQUE"),
+        "setup_type": opportunity.get("setup_type", "LIQUIDITE_POLARITE"),
+        "trend": opportunity.get("trend", "NEUTRAL"),
         "session": opportunity.get("session", "N/A"),
         "filter_score": filter_score,
         "indicators": indicators,
@@ -3162,7 +3628,8 @@ def finalize_pending_opportunity(
         f"🕐 Envoyé le : {sent_at_text}\n"
         f"💹 Actif : {symbol}\n"
         f"📊 Timeframes : M15 → M5\n"
-        f"🧭 Setup : {opportunity.get('setup_type', 'REBOND_CLASSIQUE')}\n"
+        f"🧭 Setup : {opportunity.get('setup_type', 'LIQUIDITE_POLARITE')}\n"
+        f"📈 Tendance : {opportunity.get('trend', 'NEUTRAL')}\n"
         f"🔎 Configuration : {pattern}\n"
         f"🌍 Session : {opportunity.get('session', 'N/A')}\n"
         f"━━━━━━━━━━━━━━━━━━\n"
@@ -3318,6 +3785,7 @@ def track_active_trades():
 
         try:
 
+            check_economic_news_alerts()
             generate_weekly_report()
 
             active_trades = load_json(
@@ -3848,7 +4316,7 @@ def health_check():
             "ATR14",
             "ADX14"
         ],
-        "filter": "contextual_contributive",
+        "filter": "trend_liquidity_polarity_news",
         "timestamp": (
             datetime.now(timezone.utc)
             .isoformat()
