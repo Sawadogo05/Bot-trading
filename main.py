@@ -95,16 +95,25 @@ def format_price(symbol, value):
 
 
 def get_zone_tolerance(symbol, atr):
-    """Tolérance calibrée au millimètre selon l'actif et l'ATR."""
+    """Tolérance calibrée selon l'actif et l'ATR M15."""
     sym = str(symbol or "").upper()
     atr_val = max(float(atr or 0.0), 0.0)
     if sym == "BTCUSD":
-        base_tol = max(atr_val * 0.12, 15.0)
-    elif sym == "XAUUSD":
-        base_tol = max(atr_val * 0.12, 0.35)
-    else:
-        base_tol = max(atr_val * 0.12, 0.00015)
-    return base_tol
+        return max(atr_val * 0.15, 25.0)
+    if sym == "XAUUSD":
+        return max(atr_val * 0.15, 0.40)
+    return max(atr_val * 0.15, 0.00018)
+
+
+def get_min_zone_size(symbol, atr):
+    """Écarte les micro-zones (FVG/OB trop petits) pour garder des zones propres."""
+    sym = str(symbol or "").upper()
+    atr_val = max(float(atr or 0.0), 0.0)
+    if sym == "BTCUSD":
+        return max(atr_val * 0.25, 30.0)
+    if sym == "XAUUSD":
+        return max(atr_val * 0.25, 0.50)
+    return max(atr_val * 0.25, 0.00020)
 
 
 # ==========================================
@@ -1877,7 +1886,7 @@ def load_json(filename):
 
             return {}
 
-        try
+        try:
 
             with open(
                 filename,
@@ -1907,6 +1916,7 @@ def load_json(filename):
 
         return {}
 
+
 def save_json(
     filename,
     data
@@ -1916,7 +1926,7 @@ def save_json(
 
     with _json_lock:
 
-        try
+        try:
 
             with open(
                 tmp_path,
@@ -2572,19 +2582,17 @@ def detect_polarity_and_liquidity_setups(symbol, df, trend, market_filter):
         return setups
 
     tol = get_zone_tolerance(symbol, atr)
+    min_zone = get_min_zone_size(symbol, atr)
     history = df.iloc[:-2]
     if len(history) < 25:
         return setups
 
     # --- 1 & 2 : Polarité Support <-> Résistance (cassure par clôture + retest) ---
     for i in range(3, len(history) - 3):
-        # Support historique : creux local
         l_val = float(history["low"].iloc[i])
         if l_val <= float(history["low"].iloc[i-3:i+4].min()):
             after = history.iloc[i+1:]
-            # Cassé à la baisse par clôture -> devient Résistance
             if not after.empty and float(after["close"].min()) < (l_val - tol * 0.25):
-                # Retest par la bougie actuelle dans le sens SELL
                 if trend != "BULLISH" and c_high >= (l_val - tol) and c_close <= (l_val + tol) and c_close < c_open:
                     setups.append({
                         "direction": "SELL",
@@ -2595,13 +2603,10 @@ def detect_polarity_and_liquidity_setups(symbol, df, trend, market_filter):
                     })
                     break
 
-        # Résistance historique : sommet local
         h_val = float(history["high"].iloc[i])
         if h_val >= float(history["high"].iloc[i-3:i+4].max()):
             after = history.iloc[i+1:]
-            # Cassée à la hausse par clôture -> devient Support
             if not after.empty and float(after["close"].max()) > (h_val + tol * 0.25):
-                # Retest par la bougie actuelle dans le sens BUY
                 if trend != "BEARISH" and c_low <= (h_val + tol) and c_close >= (h_val - tol) and c_close > c_open:
                     setups.append({
                         "direction": "BUY",
@@ -2620,11 +2625,12 @@ def detect_polarity_and_liquidity_setups(symbol, df, trend, market_filter):
         c_i = float(history["close"].iloc[i])
         h_i = float(history["high"].iloc[i])
         l_i = float(history["low"].iloc[i])
+        if abs(c_i - o_i) < min_zone * 0.5:
+            continue
         after = history.iloc[i+1:]
         if after.empty:
             continue
 
-        # OB baissier (bougie baissière suivie d'impulsion) traversé à la hausse -> devient support d'OB cassé
         if c_i < o_i and float(after["close"].max()) > (h_i + tol * 0.25):
             if trend != "BEARISH" and c_low <= (h_i + tol) and c_close >= (l_i - tol) and c_close > c_open:
                 setups.append({
@@ -2636,7 +2642,6 @@ def detect_polarity_and_liquidity_setups(symbol, df, trend, market_filter):
                 })
                 break
 
-        # OB haussier (bougie haussière suivie d'impulsion) traversé à la baisse -> devient résistance d'OB cassé
         if c_i > o_i and float(after["close"].min()) < (l_i - tol * 0.25):
             if trend != "BULLISH" and c_high >= (l_i - tol) and c_close <= (h_i + tol) and c_close < c_open:
                 setups.append({
@@ -2658,8 +2663,7 @@ def detect_polarity_and_liquidity_setups(symbol, df, trend, market_filter):
         if after.empty:
             continue
 
-        # FVG haussier (gap entre high[i-1] et low[i+1]) traversé à la baisse -> IFVG baissier
-        if l_next > h_prev:
+        if l_next > h_prev and (l_next - h_prev) >= min_zone:
             gap_low, gap_high = h_prev, l_next
             if float(after["close"].min()) < (gap_low - tol * 0.25):
                 if trend != "BULLISH" and c_high >= (gap_low - tol) and c_close <= (gap_high + tol) and c_close < c_open:
@@ -2672,8 +2676,7 @@ def detect_polarity_and_liquidity_setups(symbol, df, trend, market_filter):
                     })
                     break
 
-        # FVG baissier (gap entre high[i+1] et low[i-1]) traversé à la hausse -> IFVG haussier
-        if h_next < l_prev:
+        if h_next < l_prev and (l_prev - h_next) >= min_zone:
             gap_low, gap_high = h_next, l_prev
             if float(after["close"].max()) > (gap_high + tol * 0.25):
                 if trend != "BEARISH" and c_low <= (gap_high + tol) and c_close >= (gap_low - tol) and c_close > c_open:
@@ -2691,7 +2694,6 @@ def detect_polarity_and_liquidity_setups(symbol, df, trend, market_filter):
     for pool in pools:
         lvl = pool["level"]
         if pool["side"] == "SSL" and trend != "BEARISH":
-            # Sweep du SSL sous le niveau avec clôture au-dessus et réaction haussière
             if c_low <= (lvl + tol * 0.25) and c_close > lvl and c_close > c_open:
                 setups.append({
                     "direction": "BUY",
@@ -2703,7 +2705,6 @@ def detect_polarity_and_liquidity_setups(symbol, df, trend, market_filter):
                 break
 
         if pool["side"] == "BSL" and trend != "BULLISH":
-            # Sweep du BSL au-dessus du niveau avec clôture en dessous et réaction baissière
             if c_high >= (lvl - tol * 0.25) and c_close < lvl and c_close < c_open:
                 setups.append({
                     "direction": "SELL",
@@ -3371,7 +3372,6 @@ def scan_market_m15(
         candidates = []
         for item in raw_setups:
             direction = item["direction"]
-            # Exige l'alignement strict avec la tendance lorsqu'elle est définie
             if direction == "BUY" and trend == "BEARISH":
                 continue
             if direction == "SELL" and trend == "BULLISH":
@@ -3403,7 +3403,6 @@ def scan_market_m15(
             if risk <= 0:
                 return
             tp1, tp2, tp3 = find_next_liquidity_target(pools, "BUY", entry, risk, atr)
-            # Garantie de cohérence pour TP1/TP2/TP3 au-dessus de l'entrée
             if tp1 <= entry:
                 tp1 = entry + risk
             if tp2 <= tp1:
