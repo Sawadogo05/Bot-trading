@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NOVA TRADE — Fil d'Actualité & Signaux</title>
+  <title>NOVA TRADE — Signaux en Direct</title>
   <style>
     :root {
       --bg: #070b12;
@@ -18,7 +18,6 @@
       --green-bg: rgba(34, 197, 94, 0.14);
       --red: #ef4444;
       --red-bg: rgba(239, 68, 68, 0.14);
-      --amber: #f59e0b;
     }
 
     * { box-sizing: border-box; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
@@ -30,7 +29,6 @@
       min-height: 100vh;
     }
 
-    /* Bandeau Flash Info */
     .flash-bar {
       background: #0a101b;
       border-bottom: 1px solid var(--border);
@@ -50,18 +48,16 @@
       border-radius: 999px;
       font-size: 0.72rem;
       text-transform: uppercase;
-      letter-spacing: 0.04em;
     }
     .flash-item { color: var(--muted); }
     .flash-item strong { color: var(--text); font-weight: 600; }
 
     .container {
-      max-width: 1240px;
+      max-width: 1120px;
       margin: 0 auto;
       padding: 18px;
     }
 
-    /* En-tête type portail média */
     .topbar {
       display: flex;
       flex-wrap: wrap;
@@ -74,61 +70,25 @@
       padding: 16px 20px;
       margin-bottom: 16px;
     }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
+    .brand { display: flex; align-items: center; gap: 12px; }
     .brand-logo {
-      width: 42px;
-      height: 42px;
-      border-radius: 12px;
+      width: 42px; height: 42px; border-radius: 12px;
       background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      display: grid;
-      place-items: center;
-      font-weight: 900;
-      color: #06101b;
-      font-size: 1.05rem;
+      display: grid; place-items: center; font-weight: 900; color: #06101b; font-size: 1.05rem;
     }
-    .brand h1 { margin: 0; font-size: 1.25rem; letter-spacing: 0.01em; }
+    .brand h1 { margin: 0; font-size: 1.25rem; }
     .brand-sub { color: var(--muted); font-size: 0.84rem; margin-top: 2px; }
 
-    .header-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      align-items: center;
-    }
+    .header-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
     .btn {
-      border: 1px solid var(--border);
-      background: var(--panel-2);
-      color: var(--text);
-      padding: 9px 14px;
-      border-radius: 10px;
-      font-weight: 700;
-      font-size: 0.86rem;
-      cursor: pointer;
-      text-decoration: none;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      transition: 0.15s ease;
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+      padding: 9px 14px; border-radius: 10px; font-weight: 700; font-size: 0.86rem;
+      cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
     }
     .btn:hover { border-color: var(--accent); }
-    .btn-tg {
-      background: var(--green);
-      color: #041309;
-      border-color: transparent;
-      font-weight: 800;
-    }
-    .btn-primary {
-      background: var(--accent);
-      color: #041019;
-      border-color: transparent;
-      font-weight: 800;
-    }
+    .btn-tg { background: var(--green); color: #041309; border-color: transparent; font-weight: 800; }
+    .btn-primary { background: var(--accent); color: #041019; border-color: transparent; font-weight: 800; }
 
-    /* Navigation & contrôles */
     .nav-toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -137,209 +97,111 @@
       gap: 12px;
       margin-bottom: 18px;
     }
-    .tabs {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
     .tab-btn {
-      background: var(--panel);
-      color: var(--muted);
-      border: 1px solid var(--border);
-      padding: 8px 14px;
-      border-radius: 999px;
-      font-weight: 700;
-      font-size: 0.84rem;
-      cursor: pointer;
+      background: var(--panel); color: var(--muted); border: 1px solid var(--border);
+      padding: 9px 15px; border-radius: 999px; font-weight: 700; font-size: 0.85rem; cursor: pointer;
     }
-    .tab-btn.active {
-      background: var(--accent);
-      color: #051018;
-      border-color: var(--accent);
-    }
+    .tab-btn.active { background: var(--accent); color: #051018; border-color: var(--accent); }
 
-    .filters {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: center;
-    }
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     select, .search-input {
-      background: var(--panel);
-      color: var(--text);
-      border: 1px solid var(--border);
-      padding: 8px 11px;
-      border-radius: 10px;
-      font-size: 0.84rem;
+      background: var(--panel); color: var(--text); border: 1px solid var(--border);
+      padding: 8px 11px; border-radius: 10px; font-size: 0.84rem;
     }
 
     .banner {
       background: linear-gradient(90deg, rgba(34, 197, 94, 0.16), rgba(56, 189, 248, 0.12));
       border: 1px solid rgba(34, 197, 94, 0.45);
-      border-radius: 14px;
-      padding: 14px 18px;
-      margin-bottom: 18px;
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
+      border-radius: 14px; padding: 14px 18px; margin-bottom: 18px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
     }
 
-    /* KPIs */
     .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-      gap: 12px;
-      margin-bottom: 20px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px; margin-bottom: 20px;
     }
     .kpi-card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 14px 16px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
     }
     .kpi-label { color: var(--muted); font-size: 0.78rem; margin-bottom: 6px; }
     .kpi-val { font-size: 1.3rem; font-weight: 800; }
 
-    /* Grille principale style portail d'actualité */
-    .main-grid {
-      display: grid;
-      grid-template-columns: 1.85fr 1fr;
-      gap: 18px;
-      align-items: start;
-    }
-    @media (max-width: 960px) {
-      .main-grid { grid-template-columns: 1fr; }
-    }
-
     .section-card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 18px;
-      margin-bottom: 18px;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 16px; padding: 18px; margin-bottom: 18px;
     }
     .section-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 14px;
-      padding-bottom: 10px;
-      border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
     }
-    .section-head h2 { margin: 0; font-size: 1.05rem; }
+    .section-head h2 { margin: 0; font-size: 1.08rem; }
     .pill {
-      font-size: 0.75rem;
-      font-weight: 700;
-      padding: 3px 9px;
-      border-radius: 999px;
-      background: var(--panel-2);
-      color: var(--accent);
-      border: 1px solid var(--border);
+      font-size: 0.75rem; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+      background: var(--panel-2); color: var(--accent); border: 1px solid var(--border);
     }
 
-    /* Cartes dépêches / signaux */
     .feed-list { display: grid; gap: 12px; }
     .signal-card {
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 14px 16px;
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
     }
     .signal-top {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      margin-bottom: 10px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px;
     }
     .badge-buy {
-      background: var(--green-bg);
-      color: #4ade80;
-      border: 1px solid rgba(34, 197, 94, 0.4);
-      padding: 3px 9px;
-      border-radius: 999px;
-      font-size: 0.75rem;
-      font-weight: 800;
+      background: var(--green-bg); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.4);
+      padding: 3px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 800;
     }
     .badge-sell {
-      background: var(--red-bg);
-      color: #f87171;
-      border: 1px solid rgba(239, 68, 68, 0.4);
-      padding: 3px 9px;
-      border-radius: 999px;
-      font-size: 0.75rem;
-      font-weight: 800;
+      background: var(--red-bg); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4);
+      padding: 3px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 800;
     }
     .levels-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
-      gap: 8px;
-      margin-top: 10px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 8px; margin-top: 10px;
     }
     .lvl-box {
-      background: #0c1320;
-      border: 1px solid #1c2b42;
-      border-radius: 10px;
-      padding: 8px 10px;
+      background: #0c1320; border: 1px solid #1c2b42; border-radius: 10px; padding: 8px 10px;
     }
     .lvl-box span { display: block; font-size: 0.72rem; color: var(--muted); }
     .lvl-box strong { font-size: 0.9rem; }
 
-    /* Tableau historique */
     table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
     th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+    th { color: var(--muted); font-size: 0.76rem; text-transform: uppercase; }
 
-    /* Colonne latérale : Parrainage, Communauté, Pipeline */
+    .ref-card { max-width: 620px; }
     .ref-code-box {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      background: #0a101b;
-      border: 1px dashed var(--accent);
-      border-radius: 10px;
-      padding: 10px 12px;
-      margin: 10px 0;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: #0a101b; border: 1px dashed var(--accent); border-radius: 10px;
+      padding: 10px 12px; margin: 12px 0;
     }
-    .ref-code-box code { color: var(--accent); font-weight: 800; font-size: 1rem; }
-    .copy-msg { font-size: 0.78rem; color: #4ade80; min-height: 18px; margin-top: 4px; }
-    .side-list { display: grid; gap: 10px; font-size: 0.86rem; color: var(--muted); }
+    .ref-code-box code { color: var(--accent); font-weight: 800; font-size: 1.05rem; }
+    .copy-msg { font-size: 0.8rem; color: #4ade80; min-height: 18px; margin-top: 6px; }
+    .side-list { display: grid; gap: 10px; font-size: 0.86rem; color: var(--muted); margin-top: 14px; }
     .side-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      background: var(--panel-2);
-      padding: 9px 12px;
-      border-radius: 10px;
+      display: flex; justify-content: space-between; align-items: center;
+      background: var(--panel-2); padding: 10px 12px; border-radius: 10px;
     }
     .side-row strong { color: var(--text); }
     .hidden { display: none; }
   </style>
 </head>
 <body>
-  <!-- Fil d'actualité continu -->
   <div class="flash-bar">
     <span class="flash-tag">En direct</span>
-    <span class="flash-item">Pipeline : <strong>H1 → M15 → M5 → M1(CHoCH + Continuation) → M5</strong></span>
-    <span class="flash-item">•</span>
-    <span class="flash-item">Cibles : <strong>TP1 (1.5R) • TP2 (2x TP1) • TP3 (Liquidité majeure)</strong></span>
+    <span class="flash-item">Signaux & actualités de marché en temps réel</span>
     <span class="flash-item">•</span>
     <span class="flash-item">MAJ : <strong id="flash-time">Chargement...</strong></span>
   </div>
 
   <div class="container">
-    <!-- En-tête membre -->
     <header class="topbar">
       <div class="brand">
         <div class="brand-logo">NT</div>
         <div>
-          <h1>NOVA TRADE — Portail Signaux & Actualités</h1>
+          <h1>NOVA TRADE</h1>
           <div class="brand-sub">
-            Membre : <strong>{{ user.email }}</strong> • Tél : {{ user.phone }}
+            Compte : <strong>{{ user.email }}</strong> • Tél : {{ user.phone }}
           </div>
         </div>
       </div>
@@ -360,17 +222,16 @@
     {% if just_registered %}
       <div class="banner">
         <div>
-          <strong>Bienvenue sur NOVA TRADE !</strong> Ton compte est actif et ton code de parrainage est <strong>{{ user.referral_code }}</strong>.
+          <strong>Bienvenue sur NOVA TRADE !</strong> Ton inscription est enregistrée.
         </div>
         {% if telegram_group_link %}
           <a class="btn btn-tg" href="{{ telegram_group_link }}" target="_blank" rel="noopener">
-            Rejoindre le groupe Telegram maintenant
+            Rejoindre le groupe Telegram
           </a>
         {% endif %}
       </div>
     {% endif %}
 
-    <!-- Indicateurs clés -->
     <section class="kpi-grid">
       <div class="kpi-card">
         <div class="kpi-label">Signaux actifs</div>
@@ -390,16 +251,15 @@
       </div>
     </section>
 
-    <!-- Navigation & Filtres -->
+    <!-- Navigation dédiée : Accueil (Signaux) | Historique | Parrainage -->
     <div class="nav-toolbar">
       <div class="tabs">
-        <button type="button" class="tab-btn active" data-view="all" onclick="setView('all', this)">Tout voir</button>
-        <button type="button" class="tab-btn" data-view="active" onclick="setView('active', this)">Trades actifs</button>
-        <button type="button" class="tab-btn" data-view="history" onclick="setView('history', this)">Historique</button>
+        <button type="button" class="tab-btn active" data-view="home" onclick="setView('home', this)">Accueil (Signaux)</button>
+        <button type="button" class="tab-btn" data-view="history" onclick="setView('history', this)">Historique des trades</button>
         <button type="button" class="tab-btn" data-view="referral" onclick="setView('referral', this)">Parrainage</button>
       </div>
 
-      <div class="filters">
+      <div class="filters" id="signal-filters">
         <select id="filter-symbol" onchange="renderViews()">
           <option value="ALL">Tous les actifs</option>
         </select>
@@ -408,112 +268,90 @@
           <option value="BUY">BUY uniquement</option>
           <option value="SELL">SELL uniquement</option>
         </select>
-        <input id="filter-search" class="search-input" type="text" placeholder="Rechercher signal ou zone..." oninput="renderViews()" />
+        <input id="filter-search" class="search-input" type="text" placeholder="Rechercher..." oninput="renderViews()" />
       </div>
     </div>
 
-    <!-- Disposition principale -->
-    <div class="main-grid">
-      <div>
-        <!-- Fil / Trades actifs -->
-        <section id="sec-active" class="section-card">
-          <div class="section-head">
-            <h2>📡 Signaux & Trades Actifs</h2>
-            <span class="pill" id="active-count-pill">0 actif</span>
-          </div>
-          <div id="active-feed" class="feed-list"></div>
-        </section>
+    <!-- 1. ACCUEIL : UNIQUEMENT LES SIGNAUX -->
+    <section id="sec-home" class="section-card">
+      <div class="section-head">
+        <h2>📡 Signaux en Direct</h2>
+        <span class="pill" id="active-count-pill">0 actif</span>
+      </div>
+      <div id="active-feed" class="feed-list"></div>
+    </section>
 
-        <!-- Historique des signaux -->
-        <section id="sec-history" class="section-card">
-          <div class="section-head">
-            <h2>🗂️ Fil Historique des Signaux</h2>
-            <span class="pill" id="history-count-pill">0 signal</span>
-          </div>
-          <div style="overflow-x:auto;">
-            <table>
-              <thead>
-                <tr>
-                  <th>Signal</th>
-                  <th>Actif</th>
-                  <th>Sens</th>
-                  <th>Zone M15</th>
-                  <th>Entrée</th>
-                  <th>TP1 / TP2 / TP3</th>
-                  <th>Résultat</th>
-                  <th>Pips</th>
-                </tr>
-              </thead>
-              <tbody id="history-body"></tbody>
-            </table>
-          </div>
-        </section>
+    <!-- 2. HISTORIQUE DES TRADES (PAGE/VUE À PART) -->
+    <section id="sec-history" class="section-card hidden">
+      <div class="section-head">
+        <h2>🗂️ Historique des Trades</h2>
+        <span class="pill" id="history-count-pill">0 trade</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Signal</th>
+              <th>Actif</th>
+              <th>Sens</th>
+              <th>Zone M15</th>
+              <th>Entrée</th>
+              <th>TP1 / TP2 / TP3</th>
+              <th>Résultat</th>
+              <th>Pips</th>
+            </tr>
+          </thead>
+          <tbody id="history-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 3. PARRAINAGE (PAGE/VUE À PART) -->
+    <section id="sec-referral" class="section-card ref-card hidden">
+      <div class="section-head">
+        <h2>🎁 Code de Parrainage</h2>
+        <span class="pill">{{ referrals_count }} filleul(s)</span>
+      </div>
+      <div style="font-size:0.88rem; color:var(--muted);">
+        Partage ton code ou ton lien d'invitation pour enregistrer tes filleuls :
       </div>
 
-      <!-- Colonne latérale : Parrainage & Infos moteur -->
-      <aside>
-        <section id="sec-referral" class="section-card">
-          <div class="section-head">
-            <h2>🎁 Parrainage & Réseau</h2>
-            <span class="pill">{{ referrals_count }} filleul(s)</span>
-          </div>
-          <div style="font-size:0.86rem; color:var(--muted);">
-            Partage ton code ou ton lien d'invitation pour enregistrer tes filleuls :
-          </div>
+      <div class="ref-code-box">
+        <code id="my-ref-code">{{ user.referral_code }}</code>
+        <button type="button" class="btn" onclick="copyText('{{ user.referral_code }}', 'Code copié !')">Copier</button>
+      </div>
 
-          <div class="ref-code-box">
-            <code id="my-ref-code">{{ user.referral_code }}</code>
-            <button type="button" class="btn" onclick="copyText('{{ user.referral_code }}', 'Code copié !')">Copier le code</button>
-          </div>
+      <button type="button" class="btn btn-primary" style="width:100%; justify-content:center;" onclick="copyInviteLink()">
+        Copier le lien d'invitation
+      </button>
+      <div id="copy-feedback" class="copy-msg"></div>
 
-          <button type="button" class="btn" style="width:100%; justify-content:center;" onclick="copyInviteLink()">
-            Copier le lien d'invitation
-          </button>
-          <div id="copy-feedback" class="copy-msg"></div>
-
-          <div class="side-list" style="margin-top:10px;">
-            <div class="side-row">
-              <span>Groupe Telegram</span>
-              <strong>{% if telegram_group_link %}<a href="{{ telegram_group_link }}" target="_blank" rel="noopener" style="color:var(--accent);">Ouvrir</a>{% else %}À configurer{% endif %}</strong>
-            </div>
-            <div class="side-row">
-              <span>Groupe WhatsApp</span>
-              <strong>Bientôt disponible</strong>
-            </div>
-          </div>
-        </section>
-
-        <section class="section-card">
-          <div class="section-head">
-            <h2>⚙️ Règles du Moteur</h2>
-            <span class="pill">MTF Strict</span>
-          </div>
-          <div class="side-list">
-            <div class="side-row"><span>Tendance</span><strong>H1 (sans NEUTRAL)</strong></div>
-            <div class="side-row"><span>Zones clés</span><strong>M15 (S/R, OB, FVG)</strong></div>
-            <div class="side-row"><span>Approche & Exécution</span><strong>M5</strong></div>
-            <div class="side-row"><span>Confirmation</span><strong>M1 (CHoCH → BOS)</strong></div>
-            <div class="side-row"><span>Stop-Loss</span><strong>Liquidité M5</strong></div>
-            <div class="side-row"><span>Cibles</span><strong>1.5R • 2x TP1 • Liq. Maj</strong></div>
-          </div>
-        </section>
-      </aside>
-    </div>
+      <div class="side-list">
+        <div class="side-row">
+          <span>Groupe Telegram</span>
+          <strong>{% if telegram_group_link %}<a href="{{ telegram_group_link }}" target="_blank" rel="noopener" style="color:var(--accent);">Rejoindre</a>{% else %}À configurer{% endif %}</strong>
+        </div>
+        <div class="side-row">
+          <span>Groupe WhatsApp</span>
+          <strong>Bientôt disponible</strong>
+        </div>
+      </div>
+    </section>
   </div>
 
   <script>
     let latestState = { active_signals: [], signals_history: [], statistics: {}, symbols: [] };
-    let currentView = 'all';
+    let currentView = 'home';
 
     function setView(view, btnEl) {
       currentView = view;
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
       if (btnEl) btnEl.classList.add('active');
 
-      const showActive = (view === 'all' || view === 'active');
-      const showHistory = (view === 'all' || view === 'history');
-      document.getElementById('sec-active').classList.toggle('hidden', !showActive);
-      document.getElementById('sec-history').classList.toggle('hidden', !showHistory);
+      document.getElementById('sec-home').classList.toggle('hidden', view !== 'home');
+      document.getElementById('sec-history').classList.toggle('hidden', view !== 'history');
+      document.getElementById('sec-referral').classList.toggle('hidden', view !== 'referral');
+      document.getElementById('signal-filters').classList.toggle('hidden', view === 'referral');
     }
 
     function matchesFilters(item) {
@@ -535,13 +373,13 @@
       const historyList = (latestState.signals_history || []).filter(matchesFilters);
 
       document.getElementById('active-count-pill').textContent = `${activeList.length} actif(s)`;
-      document.getElementById('history-count-pill').textContent = `${historyList.length} signal(aux)`;
+      document.getElementById('history-count-pill').textContent = `${historyList.length} trade(s)`;
 
       const activeFeed = document.getElementById('active-feed');
       if (!activeList.length) {
         activeFeed.innerHTML = `
           <div class="signal-card" style="color:var(--muted);">
-            Aucun signal actif correspondant aux filtres pour le moment. Le moteur surveille H1 → M15 → M5 → M1 en continu.
+            Aucun signal actif pour le moment. Les nouveaux signaux apparaîtront ici dès leur validation.
           </div>
         `;
       } else {
@@ -554,7 +392,7 @@
               <div class="signal-top">
                 <div>
                   <strong>${s.symbol}</strong> ${badge}
-                  <span class="pill" style="margin-left:6px;">${s.zone_type || 'M15'}</span>
+                  <span class="pill" style="margin-left:6px;">${s.zone_type || 'ZONE'}</span>
                 </div>
                 <div style="font-size:0.78rem; color:var(--muted);">
                   ${s.sent_at || ''} • <strong>${s.status}</strong>
@@ -577,7 +415,7 @@
 
       const histBody = document.getElementById('history-body');
       if (!historyList.length) {
-        histBody.innerHTML = '<tr><td colspan="8" style="color:var(--muted);">Aucun signal dans l\'historique pour ces critères.</td></tr>';
+        histBody.innerHTML = '<tr><td colspan="8" style="color:var(--muted);">Aucun trade dans l\'historique pour le moment.</td></tr>';
       } else {
         histBody.innerHTML = historyList.map(h => {
           const pips = (h.pips_result !== null && h.pips_result !== undefined)
