@@ -3,94 +3,129 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NOVA TRADE</title>
+  <title>NOVA TRADE — Signaux</title>
   <style>
     :root {
-      --bg: #060911;
-      --surface: #0d1322;
-      --surface-2: #131c31;
-      --border: #233252;
-      --text: #f4f7fb;
-      --muted: #8fa2c2;
-      --cyan: #00d4ff;
-      --violet: #7c5cff;
-      --gold: #ffb703;
-      --buy: #16db65;
-      --buy-bg: rgba(22, 219, 101, 0.14);
-      --sell: #ff4d6d;
-      --sell-bg: rgba(255, 77, 109, 0.14);
+      --bg-canvas: #ffffff;
+      --bg-wash: radial-gradient(circle at 12% 0%, #dbeafe 0%, #ede9fe 38%, #cffafe 72%, #ffffff 100%);
+      --card: #ffffff;
+      --card-tint: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #2563eb;
+      --violet: #7c3aed;
+      --cyan: #06b6d4;
+      --amber: #f59e0b;
+      --buy: #059669;
+      --buy-soft: #d1fae5;
+      --buy-ring: #6ee7b7;
+      --sell: #e11d48;
+      --sell-soft: #ffe4e6;
+      --sell-ring: #fda4af;
+      --shadow-sm: 0 4px 14px rgba(15, 23, 42, 0.06);
+      --shadow-lg: 0 18px 40px -14px rgba(37, 99, 235, 0.18);
     }
 
     * {
       box-sizing: border-box;
-      font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: "Inter", "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
 
     body {
       margin: 0;
       min-height: 100vh;
       color: var(--text);
-      background:
-        radial-gradient(circle at 12% 8%, rgba(0, 212, 255, 0.14), transparent 36%),
-        radial-gradient(circle at 88% 12%, rgba(124, 92, 255, 0.16), transparent 40%),
-        var(--bg);
+      background: var(--bg-wash);
     }
 
-    .wrap {
-      max-width: 1080px;
+    .app-shell {
+      max-width: 1120px;
       margin: 0 auto;
-      padding: 18px 16px 40px;
+      padding: 20px 16px 56px;
     }
 
-    /* En-tête moderne avec logo SVG */
-    .header {
+    /* En-tête flottant lumineux */
+    .topbar {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 14px;
-      padding: 16px 20px;
-      border-radius: 20px;
-      background: linear-gradient(135deg, rgba(19, 28, 49, 0.95), rgba(13, 19, 34, 0.95));
-      border: 1px solid var(--border);
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+      padding: 16px 22px;
+      border-radius: 24px;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(226, 232, 240, 0.95);
+      box-shadow: var(--shadow-lg);
       margin-bottom: 18px;
     }
 
     .brand {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 14px;
     }
 
-    .brand-title {
-      font-size: 1.25rem;
-      font-weight: 800;
-      letter-spacing: 0.02em;
-      background: linear-gradient(90deg, #ffffff, var(--cyan));
+    .brand-name {
+      font-size: 1.4rem;
+      font-weight: 900;
+      letter-spacing: -0.03em;
+      background: linear-gradient(90deg, var(--primary), var(--violet), var(--cyan));
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
     }
 
-    .brand-user {
-      font-size: 0.82rem;
-      color: var(--muted);
-      margin-top: 2px;
-    }
-
-    .header-actions {
+    .brand-meta {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: 3px;
+      font-weight: 600;
+    }
+
+    .live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: #ecfdf5;
+      color: var(--buy);
+      border: 1px solid var(--buy-ring);
+      font-weight: 800;
+      font-size: 0.72rem;
+    }
+
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #10b981;
+      animation: pulse 1.8s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.35); opacity: 0.55; }
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 9px;
     }
 
     .btn {
       border: 1px solid var(--border);
-      background: var(--surface-2);
+      background: var(--card);
       color: var(--text);
-      padding: 9px 14px;
-      border-radius: 12px;
+      padding: 9px 15px;
+      border-radius: 13px;
       font-weight: 700;
       font-size: 0.84rem;
       cursor: pointer;
@@ -98,287 +133,313 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      transition: transform 0.15s ease, border-color 0.15s ease;
+      box-shadow: var(--shadow-sm);
+      transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
     }
 
     .btn:hover {
-      transform: translateY(-1px);
-      border-color: var(--cyan);
+      transform: translateY(-2px);
+      border-color: var(--primary);
+      box-shadow: 0 8px 20px rgba(37, 99, 235, 0.15);
     }
 
-    .btn-cyan {
-      background: linear-gradient(135deg, var(--cyan), #3b82f6);
-      color: #04101c;
+    .btn-grad {
+      background: linear-gradient(135deg, var(--primary), var(--violet));
+      color: #ffffff;
       border: none;
-      font-weight: 800;
+      box-shadow: 0 8px 20px rgba(79, 70, 229, 0.3);
     }
 
     .btn-tg {
-      background: linear-gradient(135deg, #16db65, #0ea5e9);
-      color: #04110b;
+      background: linear-gradient(135deg, #10b981, var(--cyan));
+      color: #ffffff;
       border: none;
-      font-weight: 800;
+      box-shadow: 0 8px 20px rgba(6, 182, 212, 0.28);
     }
 
-    .welcome-banner {
-      background: linear-gradient(90deg, rgba(22, 219, 101, 0.16), rgba(0, 212, 255, 0.14));
-      border: 1px solid rgba(22, 219, 101, 0.45);
-      border-radius: 16px;
-      padding: 14px 18px;
+    .welcome-card {
+      background: linear-gradient(90deg, #ecfdf5 0%, #eff6ff 50%, #f5f3ff 100%);
+      border: 1px solid #a7f3d0;
+      border-radius: 20px;
+      padding: 15px 20px;
       margin-bottom: 18px;
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 12px;
+      box-shadow: var(--shadow-sm);
     }
 
-    /* Navigation séparée : Accueil | Historique | Parrainage */
-    .nav-bar {
+    /* Navigation propre entre vues séparées */
+    .nav-row {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 12px;
-      margin-bottom: 20px;
+      margin-bottom: 22px;
     }
 
-    .nav-pills {
+    .nav-tabs {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
-      background: var(--surface);
+      gap: 6px;
+      background: var(--card);
       padding: 6px;
-      border-radius: 16px;
+      border-radius: 18px;
       border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
     }
 
-    .nav-pill {
+    .nav-tab {
       border: none;
       background: transparent;
       color: var(--muted);
-      padding: 9px 16px;
-      border-radius: 12px;
-      font-weight: 700;
+      padding: 10px 18px;
+      border-radius: 13px;
+      font-weight: 800;
       font-size: 0.86rem;
       cursor: pointer;
+      transition: all 0.16s ease;
     }
 
-    .nav-pill.active {
-      background: linear-gradient(135deg, var(--violet), var(--cyan));
-      color: #050a14;
-      font-weight: 800;
+    .nav-tab.active {
+      background: linear-gradient(135deg, var(--primary), var(--violet));
+      color: #ffffff;
+      box-shadow: 0 6px 16px rgba(37, 99, 235, 0.28);
     }
 
-    .toolbar-right {
+    .filter-group {
       display: flex;
       flex-wrap: wrap;
-      align-items: center;
       gap: 8px;
     }
 
     select {
-      background: var(--surface);
+      background: var(--card);
       color: var(--text);
       border: 1px solid var(--border);
-      padding: 9px 12px;
-      border-radius: 12px;
+      padding: 10px 14px;
+      border-radius: 13px;
       font-size: 0.84rem;
-      font-weight: 600;
+      font-weight: 700;
+      box-shadow: var(--shadow-sm);
+      cursor: pointer;
     }
 
-    /* Cartes de signal épurées : Paire, BUY/SELL, Entrée, SL, TP */
+    /* Grille des signaux (Accueil) */
     .signals-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
-      gap: 16px;
+      gap: 18px;
     }
 
-    .trade-card {
-      background: linear-gradient(160deg, var(--surface-2), var(--surface));
+    .signal-card {
+      background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 20px;
-      padding: 18px;
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
-      position: relative;
-      overflow: hidden;
+      border-radius: 24px;
+      padding: 20px;
+      box-shadow: var(--shadow-lg);
+      transition: transform 0.18s ease, box-shadow 0.18s ease;
     }
 
-    .trade-card.is-buy {
-      border-top: 3px solid var(--buy);
+    .signal-card:hover {
+      transform: translateY(-3px);
     }
 
-    .trade-card.is-sell {
-      border-top: 3px solid var(--sell);
+    .signal-card.buy-card {
+      border-top: 5px solid #10b981;
+      background: linear-gradient(180deg, #ecfdf5 0%, #ffffff 30%);
     }
 
-    .trade-head {
+    .signal-card.sell-card {
+      border-top: 5px solid #f43f5e;
+      background: linear-gradient(180deg, #fff1f2 0%, #ffffff 30%);
+    }
+
+    .signal-head {
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 10px;
-      margin-bottom: 14px;
+      margin-bottom: 16px;
     }
 
-    .pair-name {
-      font-size: 1.3rem;
+    .pair-title {
+      font-size: 1.4rem;
       font-weight: 900;
-      letter-spacing: 0.02em;
+      letter-spacing: -0.02em;
     }
 
-    .side-pill {
-      padding: 5px 12px;
+    .dir-badge {
+      padding: 6px 14px;
       border-radius: 999px;
       font-size: 0.8rem;
       font-weight: 900;
       letter-spacing: 0.04em;
     }
 
-    .side-buy {
-      background: var(--buy-bg);
+    .dir-buy {
+      background: var(--buy-soft);
       color: var(--buy);
-      border: 1px solid rgba(22, 219, 101, 0.45);
+      border: 1px solid var(--buy-ring);
     }
 
-    .side-sell {
-      background: var(--sell-bg);
+    .dir-sell {
+      background: var(--sell-soft);
       color: var(--sell);
-      border: 1px solid rgba(255, 77, 109, 0.45);
+      border: 1px solid var(--sell-ring);
     }
 
-    .price-rows {
+    .levels-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 10px;
     }
 
-    .price-box {
-      background: rgba(6, 9, 17, 0.65);
-      border: 1px solid rgba(35, 50, 82, 0.85);
-      border-radius: 14px;
-      padding: 10px 12px;
+    .level-box {
+      background: var(--card-tint);
+      border: 1px solid var(--border);
+      border-radius: 15px;
+      padding: 11px 13px;
     }
 
-    .price-box.full {
+    .level-box.tp-box {
       grid-column: 1 / -1;
+      background: linear-gradient(90deg, #ecfdf5, #eff6ff, #f5f3ff);
+      border-color: #a7f3d0;
     }
 
-    .price-label {
+    .level-lbl {
       font-size: 0.72rem;
-      color: var(--muted);
+      font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.05em;
+      color: var(--muted);
       margin-bottom: 3px;
     }
 
-    .price-val {
-      font-size: 1.02rem;
-      font-weight: 800;
+    .level-val {
+      font-size: 1.06rem;
+      font-weight: 900;
+      color: var(--text);
     }
 
-    .val-sl { color: var(--sell); }
-    .val-tp { color: var(--buy); }
+    .txt-sl { color: var(--sell); }
+    .txt-tp { color: var(--buy); }
 
-    .card-foot {
-      margin-top: 14px;
+    .signal-foot {
+      margin-top: 16px;
       padding-top: 12px;
-      border-top: 1px solid rgba(35, 50, 82, 0.75);
+      border-top: 1px solid var(--border);
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
       font-size: 0.78rem;
       color: var(--muted);
+      font-weight: 600;
     }
 
-    .panel {
-      background: var(--surface);
+    /* Cartes surfaces pour Historique & Parrainage */
+    .surface {
+      background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 20px;
-      padding: 20px;
+      border-radius: 24px;
+      padding: 22px;
+      box-shadow: var(--shadow-lg);
     }
 
-    .panel h2 {
-      margin: 0 0 14px 0;
-      font-size: 1.1rem;
+    .surface-title {
+      margin: 0 0 16px 0;
+      font-size: 1.2rem;
+      font-weight: 900;
+      background: linear-gradient(90deg, var(--primary), var(--violet));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
     }
 
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 0.86rem;
+      font-size: 0.88rem;
     }
 
     th, td {
-      padding: 11px 10px;
+      padding: 12px 11px;
       text-align: left;
       border-bottom: 1px solid var(--border);
     }
 
     th {
+      background: var(--card-tint);
       color: var(--muted);
-      font-size: 0.75rem;
+      font-size: 0.74rem;
+      font-weight: 800;
       text-transform: uppercase;
     }
 
-    .ref-box {
+    .ref-banner {
       display: flex;
       flex-wrap: wrap;
-      align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      background: var(--surface-2);
-      border: 1px dashed var(--cyan);
-      border-radius: 14px;
-      padding: 14px 16px;
-      margin: 14px 0;
+      align-items: center;
+      gap: 12px;
+      background: linear-gradient(90deg, #fffbeb 0%, #eff6ff 55%, #f5f3ff 100%);
+      border: 2px dashed var(--violet);
+      border-radius: 18px;
+      padding: 16px 18px;
+      margin: 14px 0 18px;
     }
 
     .ref-code {
-      font-size: 1.15rem;
+      font-size: 1.25rem;
       font-weight: 900;
-      color: var(--gold);
+      color: var(--violet);
       letter-spacing: 0.06em;
     }
 
-    .stats-mini {
+    .info-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
       gap: 12px;
-      margin-top: 14px;
     }
 
-    .stat-tile {
-      background: var(--surface-2);
+    .info-box {
+      background: var(--card-tint);
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 14px;
+      border-radius: 16px;
+      padding: 15px;
     }
 
-    .stat-tile span {
+    .info-box span {
       display: block;
       font-size: 0.76rem;
       color: var(--muted);
-      margin-bottom: 4px;
+      font-weight: 700;
+      margin-bottom: 5px;
     }
 
-    .stat-tile strong {
+    .info-box strong {
       font-size: 1.15rem;
+      font-weight: 900;
     }
 
     .toast {
       position: fixed;
-      bottom: 20px;
-      right: 20px;
-      background: linear-gradient(135deg, var(--cyan), var(--violet));
-      color: #050911;
+      bottom: 22px;
+      right: 22px;
+      background: linear-gradient(135deg, var(--primary), var(--violet));
+      color: #ffffff;
       font-weight: 800;
-      padding: 10px 16px;
-      border-radius: 12px;
-      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+      font-size: 0.86rem;
+      padding: 11px 18px;
+      border-radius: 14px;
+      box-shadow: 0 12px 28px rgba(37, 99, 235, 0.35);
       opacity: 0;
       pointer-events: none;
-      transform: translateY(8px);
+      transform: translateY(10px);
       transition: 0.2s ease;
     }
 
@@ -393,33 +454,37 @@
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <!-- En-tête avec logo SVG -->
-    <header class="header">
+  <div class="app-shell">
+    <header class="topbar">
       <div class="brand">
-        <svg width="44" height="44" viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Logo NOVA TRADE">
+        <svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Logo NOVA TRADE">
           <defs>
-            <linearGradient id="ntGrad" x1="0" y1="0" x2="44" y2="44" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#00D4FF"/>
-              <stop offset="55%" stop-color="#7C5CFF"/>
-              <stop offset="100%" stop-color="#16DB65"/>
+            <linearGradient id="novaGrad" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#2563EB"/>
+              <stop offset="50%" stop-color="#7C3AED"/>
+              <stop offset="100%" stop-color="#06B6D4"/>
             </linearGradient>
           </defs>
-          <rect x="2" y="2" width="40" height="40" rx="13" fill="#0A1020" stroke="url(#ntGrad)" stroke-width="2.5"/>
-          <path d="M12 29V15L22 26V15" stroke="#00D4FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M26 16H34M30 16V29" stroke="#16DB65" stroke-width="3" stroke-linecap="round"/>
+          <rect x="1.5" y="1.5" width="45" height="45" rx="15" fill="url(#novaGrad)"/>
+          <path d="M13.5 31V17L24 28V17" stroke="#FFFFFF" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M28.5 18H36.5M32.5 18V31" stroke="#FDE047" stroke-width="3.3" stroke-linecap="round"/>
         </svg>
         <div>
-          <div class="brand-title">NOVA TRADE</div>
-          <div class="brand-user">{{ user.email }} • <span id="sync-clock">En direct</span></div>
+          <div class="brand-name">NOVA TRADE</div>
+          <div class="brand-meta">
+            <span class="live-badge"><span class="live-dot"></span> EN DIRECT</span>
+            <span>{{ user.email }}</span>
+            <span>•</span>
+            <span id="last-sync">Actualisation...</span>
+          </div>
         </div>
       </div>
 
-      <div class="header-actions">
-        <button type="button" class="btn" id="sound-toggle" onclick="toggleSound()">🔔 Alerte : OFF</button>
-        <button type="button" class="btn btn-cyan" onclick="loadFeed()">↻ Actualiser</button>
+      <div class="actions">
+        <button type="button" class="btn" id="alert-btn" onclick="toggleAlert()">🔔 Alerte : OFF</button>
+        <button type="button" class="btn btn-grad" onclick="fetchFeed()">↻ Actualiser</button>
         {% if telegram_group_link %}
-          <a class="btn btn-tg" href="{{ telegram_group_link }}" target="_blank" rel="noopener">Telegram</a>
+          <a class="btn btn-tg" href="{{ telegram_group_link }}" target="_blank" rel="noopener">Groupe Telegram</a>
         {% endif %}
         <form method="POST" action="/auth/logout" style="margin:0;">
           <button type="submit" class="btn">Déconnexion</button>
@@ -428,27 +493,26 @@
     </header>
 
     {% if just_registered %}
-      <div class="welcome-banner">
-        <div><strong>Bienvenue sur NOVA TRADE.</strong> Ton compte est prêt.</div>
+      <div class="welcome-card">
+        <div><strong>Bienvenue sur NOVA TRADE !</strong> Ton compte est actif.</div>
         {% if telegram_group_link %}
           <a class="btn btn-tg" href="{{ telegram_group_link }}" target="_blank" rel="noopener">Rejoindre le groupe Telegram</a>
         {% endif %}
       </div>
     {% endif %}
 
-    <!-- Navigation séparée -->
-    <div class="nav-bar">
-      <div class="nav-pills">
-        <button type="button" class="nav-pill active" onclick="switchPage('home', this)">Accueil (Signaux)</button>
-        <button type="button" class="nav-pill" onclick="switchPage('history', this)">Historique</button>
-        <button type="button" class="nav-pill" onclick="switchPage('referral', this)">Parrainage</button>
+    <div class="nav-row">
+      <div class="nav-tabs">
+        <button type="button" class="nav-tab active" onclick="openTab('home', this)">Accueil (Signaux)</button>
+        <button type="button" class="nav-tab" onclick="openTab('history', this)">Historique</button>
+        <button type="button" class="nav-tab" onclick="openTab('referral', this)">Parrainage</button>
       </div>
 
-      <div class="toolbar-right" id="filter-bar">
-        <select id="pair-filter" onchange="renderAll()">
+      <div class="filter-group" id="filters">
+        <select id="f-pair" onchange="render()">
           <option value="ALL">Toutes les paires</option>
         </select>
-        <select id="side-filter" onchange="renderAll()">
+        <select id="f-side" onchange="render()">
           <option value="ALL">BUY & SELL</option>
           <option value="BUY">BUY</option>
           <option value="SELL">SELL</option>
@@ -456,14 +520,14 @@
       </div>
     </div>
 
-    <!-- 1. ACCUEIL : UNIQUEMENT LES SIGNAUX SIMPLES (Paire, BUY/SELL, Entrée, SL, TP) -->
-    <section id="page-home">
-      <div id="signals-container" class="signals-grid"></div>
+    <!-- 1. ACCUEIL : SIGNAUX SIMPLES (Paire, BUY/SELL, Entrée, SL, TP) -->
+    <section id="tab-home">
+      <div id="signals-grid" class="signals-grid"></div>
     </section>
 
     <!-- 2. HISTORIQUE SÉPARÉ -->
-    <section id="page-history" class="panel hidden">
-      <h2>Historique des trades</h2>
+    <section id="tab-history" class="surface hidden">
+      <h2 class="surface-title">Historique des trades</h2>
       <div style="overflow-x:auto;">
         <table>
           <thead>
@@ -476,41 +540,41 @@
               <th>Résultat</th>
             </tr>
           </thead>
-          <tbody id="history-rows"></tbody>
+          <tbody id="history-tbody"></tbody>
         </table>
       </div>
     </section>
 
     <!-- 3. PARRAINAGE SÉPARÉ -->
-    <section id="page-referral" class="panel hidden">
-      <h2>Parrainage</h2>
-      <div style="color:var(--muted); font-size:0.9rem;">
-        Partage ton code ou ton lien d'invitation pour parrainer de nouveaux membres.
+    <section id="tab-referral" class="surface hidden">
+      <h2 class="surface-title">Parrainage & Communauté</h2>
+      <div style="color:var(--muted); font-size:0.92rem; font-weight:500;">
+        Partage ton code ou ton lien d'invitation pour inviter d'autres membres.
       </div>
 
-      <div class="ref-box">
+      <div class="ref-banner">
         <div>
-          <div style="font-size:0.75rem; color:var(--muted);">Ton code de parrainage</div>
-          <div class="ref-code" id="my-ref-code">{{ user.referral_code }}</div>
+          <div style="font-size:0.74rem; color:var(--muted); font-weight:800; text-transform:uppercase;">Mon code de parrainage</div>
+          <div class="ref-code" id="ref-code-val">{{ user.referral_code }}</div>
         </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button type="button" class="btn" onclick="copyText('{{ user.referral_code }}', 'Code copié')">Copier le code</button>
-          <button type="button" class="btn btn-cyan" onclick="copyInvite()">Copier le lien</button>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <button type="button" class="btn" onclick="copyValue('{{ user.referral_code }}', 'Code copié')">Copier le code</button>
+          <button type="button" class="btn btn-grad" onclick="copyInviteUrl()">Copier le lien</button>
         </div>
       </div>
 
-      <div class="stats-mini">
-        <div class="stat-tile">
+      <div class="info-grid">
+        <div class="info-box">
           <span>Filleuls inscrits</span>
-          <strong>{{ referrals_count }}</strong>
+          <strong style="color:var(--primary);">{{ referrals_count }}</strong>
         </div>
-        <div class="stat-tile">
+        <div class="info-box">
           <span>Groupe Telegram</span>
-          <strong>{% if telegram_group_link %}<a href="{{ telegram_group_link }}" target="_blank" rel="noopener" style="color:var(--cyan); text-decoration:none;">Ouvrir</a>{% else %}Non défini{% endif %}</strong>
+          <strong>{% if telegram_group_link %}<a href="{{ telegram_group_link }}" target="_blank" rel="noopener" style="color:var(--buy); text-decoration:none;">Rejoindre</a>{% else %}À configurer{% endif %}</strong>
         </div>
-        <div class="stat-tile">
+        <div class="info-box">
           <span>Groupe WhatsApp</span>
-          <strong style="color:var(--gold);">À venir</strong>
+          <strong style="color:var(--amber);">Bientôt disponible</strong>
         </div>
       </div>
     </section>
@@ -519,32 +583,32 @@
   <div id="toast" class="toast">Copié</div>
 
   <script>
-    let feedData = { active_signals: [], signals_history: [], symbols: [] };
-    let soundEnabled = false;
-    let knownIds = new Set();
-    let firstLoad = true;
+    let state = { active_signals: [], signals_history: [], symbols: [] };
+    let alertOn = false;
+    let seenIds = new Set();
+    let initialLoad = true;
 
-    function showToast(msg) {
-      const t = document.getElementById('toast');
-      t.textContent = msg;
-      t.classList.add('show');
-      setTimeout(() => t.classList.remove('show'), 2200);
+    function notify(text) {
+      const el = document.getElementById('toast');
+      el.textContent = text;
+      el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 2200);
     }
 
-    function toggleSound() {
-      soundEnabled = !soundEnabled;
-      document.getElementById('sound-toggle').textContent = soundEnabled ? '🔔 Alerte : ON' : '🔔 Alerte : OFF';
-      showToast(soundEnabled ? 'Alerte sonore activée' : 'Alerte sonore désactivée');
+    function toggleAlert() {
+      alertOn = !alertOn;
+      document.getElementById('alert-btn').textContent = alertOn ? '🔔 Alerte : ON' : '🔔 Alerte : OFF';
+      notify(alertOn ? 'Alerte activée' : 'Alerte désactivée');
     }
 
-    function playBeep() {
-      if (!soundEnabled) return;
+    function chime() {
+      if (!alertOn) return;
       try {
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = 880;
+        osc.type = 'triangle';
+        osc.frequency.value = 784;
         gain.gain.value = 0.08;
         osc.connect(gain);
         gain.connect(ctx.destination);
@@ -553,86 +617,85 @@
       } catch (e) {}
     }
 
-    function switchPage(page, btn) {
-      document.querySelectorAll('.nav-pill').forEach(p => p.classList.remove('active'));
+    function openTab(tab, btn) {
+      document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
       if (btn) btn.classList.add('active');
-      document.getElementById('page-home').classList.toggle('hidden', page !== 'home');
-      document.getElementById('page-history').classList.toggle('hidden', page !== 'history');
-      document.getElementById('page-referral').classList.toggle('hidden', page !== 'referral');
-      document.getElementById('filter-bar').classList.toggle('hidden', page === 'referral');
+      document.getElementById('tab-home').classList.toggle('hidden', tab !== 'home');
+      document.getElementById('tab-history').classList.toggle('hidden', tab !== 'history');
+      document.getElementById('tab-referral').classList.toggle('hidden', tab !== 'referral');
+      document.getElementById('filters').classList.toggle('hidden', tab === 'referral');
     }
 
-    function matches(item) {
-      const pair = document.getElementById('pair-filter').value;
-      const side = document.getElementById('side-filter').value;
+    function passesFilter(item) {
+      const pair = document.getElementById('f-pair').value;
+      const side = document.getElementById('f-side').value;
       if (pair !== 'ALL' && item.symbol !== pair) return false;
       if (side !== 'ALL' && item.direction !== side) return false;
       return true;
     }
 
-    function copySignal(s) {
-      const tpLine = `TP1: ${s.tp1} | TP2: ${s.tp2} | TP3: ${s.tp3}`;
-      const text = `${s.symbol} — ${s.direction}\nEntrée : ${s.entry_price}\nSL : ${s.sl}\n${tpLine}`;
+    function copySignalCard(s) {
+      const text = `${s.symbol} — ${s.direction}\nEntrée : ${s.entry_price}\nSL : ${s.sl}\nTP : ${s.tp1} • ${s.tp2} • ${s.tp3}`;
       navigator.clipboard?.writeText(text);
-      showToast(`Signal ${s.symbol} copié`);
+      notify(`${s.symbol} copié`);
     }
 
-    function copyText(val, msg) {
+    function copyValue(val, msg) {
       navigator.clipboard?.writeText(val);
-      showToast(msg || 'Copié');
+      notify(msg || 'Copié');
     }
 
-    function copyInvite() {
-      const code = document.getElementById('my-ref-code').textContent.trim();
-      const url = `${window.location.origin}/?ref=${encodeURIComponent(code)}`;
-      copyText(url, 'Lien d\'invitation copié');
+    function copyInviteUrl() {
+      const code = document.getElementById('ref-code-val').textContent.trim();
+      const link = `${window.location.origin}/?ref=${encodeURIComponent(code)}`;
+      copyValue(link, 'Lien d\'invitation copié');
     }
 
-    function renderAll() {
-      const active = (feedData.active_signals || []).filter(matches);
-      const history = (feedData.signals_history || []).filter(matches);
+    function render() {
+      const active = (state.active_signals || []).filter(passesFilter);
+      const history = (state.signals_history || []).filter(passesFilter);
 
-      const container = document.getElementById('signals-container');
+      const grid = document.getElementById('signals-grid');
       if (!active.length) {
-        container.innerHTML = `
-          <div class="trade-card">
-            <div style="color:var(--muted); font-size:0.95rem;">Aucun signal actif pour le moment.</div>
+        grid.innerHTML = `
+          <div class="signal-card">
+            <div style="color:var(--muted); font-size:0.95rem; font-weight:600;">Aucun signal actif pour le moment.</div>
           </div>
         `;
       } else {
-        container.innerHTML = active.map((s, idx) => {
+        grid.innerHTML = active.map(s => {
           const isBuy = s.direction === 'BUY';
-          const safeJson = JSON.stringify(s).replace(/"/g, '&quot;');
+          const payload = JSON.stringify(s).replace(/"/g, '&quot;');
           return `
-            <article class="trade-card ${isBuy ? 'is-buy' : 'is-sell'}">
-              <div class="trade-head">
-                <div class="pair-name">${s.symbol}</div>
-                <span class="side-pill ${isBuy ? 'side-buy' : 'side-sell'}">${s.direction}</span>
+            <article class="signal-card ${isBuy ? 'buy-card' : 'sell-card'}">
+              <div class="signal-head">
+                <div class="pair-title">${s.symbol}</div>
+                <span class="dir-badge ${isBuy ? 'dir-buy' : 'dir-sell'}">${s.direction}</span>
               </div>
-              <div class="price-rows">
-                <div class="price-box">
-                  <div class="price-label">Entrée</div>
-                  <div class="price-val">${s.entry_price}</div>
+              <div class="levels-grid">
+                <div class="level-box">
+                  <div class="level-lbl">Entrée</div>
+                  <div class="level-val">${s.entry_price}</div>
                 </div>
-                <div class="price-box">
-                  <div class="price-label">SL</div>
-                  <div class="price-val val-sl">${s.sl}</div>
+                <div class="level-box">
+                  <div class="level-lbl">SL</div>
+                  <div class="level-val txt-sl">${s.sl}</div>
                 </div>
-                <div class="price-box full">
-                  <div class="price-label">TP (TP1 • TP2 • TP3)</div>
-                  <div class="price-val val-tp">${s.tp1} • ${s.tp2} • ${s.tp3}</div>
+                <div class="level-box tp-box">
+                  <div class="level-lbl">TP (TP1 • TP2 • TP3)</div>
+                  <div class="level-val txt-tp">${s.tp1} • ${s.tp2} • ${s.tp3}</div>
                 </div>
               </div>
-              <div class="card-foot">
+              <div class="signal-foot">
                 <span>${s.sent_at || ''}</span>
-                <button type="button" class="btn" style="padding:6px 10px; font-size:0.78rem;" onclick="copySignal(${safeJson})">Copier</button>
+                <button type="button" class="btn" style="padding:6px 12px; font-size:0.78rem;" onclick="copySignalCard(${payload})">Copier</button>
               </div>
             </article>
           `;
         }).join('');
       }
 
-      const tbody = document.getElementById('history-rows');
+      const tbody = document.getElementById('history-tbody');
       if (!history.length) {
         tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">Aucun trade dans l\'historique.</td></tr>';
       } else {
@@ -641,10 +704,10 @@
           return `
             <tr>
               <td><strong>${h.symbol}</strong></td>
-              <td><span class="side-pill ${isBuy ? 'side-buy' : 'side-sell'}" style="padding:3px 9px; font-size:0.72rem;">${h.direction}</span></td>
-              <td>${h.entry_price}</td>
-              <td class="val-sl"><strong>${h.sl}</strong></td>
-              <td class="val-tp"><strong>${h.tp1} / ${h.tp2} / ${h.tp3}</strong></td>
+              <td><span class="dir-badge ${isBuy ? 'dir-buy' : 'dir-sell'}" style="padding:4px 10px; font-size:0.72rem;">${h.direction}</span></td>
+              <td><strong>${h.entry_price}</strong></td>
+              <td class="txt-sl"><strong>${h.sl}</strong></td>
+              <td class="txt-tp"><strong>${h.tp1} / ${h.tp2} / ${h.tp3}</strong></td>
               <td><strong>${h.result || '—'}</strong></td>
             </tr>
           `;
@@ -652,45 +715,45 @@
       }
     }
 
-    async function loadFeed() {
+    async function fetchFeed() {
       const res = await fetch('/api/signals-feed');
       if (res.status === 401) {
         window.location.href = '/';
         return;
       }
       const data = await res.json();
-      feedData = data;
+      state = data;
 
-      const currentIds = new Set((data.active_signals || []).map(x => x.signal_id));
-      if (!firstLoad) {
-        for (const id of currentIds) {
-          if (!knownIds.has(id)) {
-            playBeep();
-            showToast('Nouveau signal reçu');
+      const currentSet = new Set((data.active_signals || []).map(x => x.signal_id));
+      if (!initialLoad) {
+        for (const id of currentSet) {
+          if (!seenIds.has(id)) {
+            chime();
+            notify('Nouveau signal disponible');
             break;
           }
         }
       }
-      knownIds = currentIds;
-      firstLoad = false;
+      seenIds = currentSet;
+      initialLoad = false;
 
-      document.getElementById('sync-clock').textContent = data.updated_at || 'En direct';
+      document.getElementById('last-sync').textContent = data.updated_at || 'En direct';
 
-      const select = document.getElementById('pair-filter');
-      if (select.options.length <= 1 && Array.isArray(data.symbols)) {
+      const sel = document.getElementById('f-pair');
+      if (sel.options.length <= 1 && Array.isArray(data.symbols)) {
         data.symbols.forEach(sym => {
           const opt = document.createElement('option');
           opt.value = sym;
           opt.textContent = sym;
-          select.appendChild(opt);
+          sel.appendChild(opt);
         });
       }
 
-      renderAll();
+      render();
     }
 
-    loadFeed();
-    setInterval(loadFeed, 10000);
+    fetchFeed();
+    setInterval(fetchFeed, 10000);
   </script>
 </body>
 </html>
