@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NOVA TRADE — Espace Membre</title>
+  <style>
+    :root {
+      --bg: #080d14;
+      --card: #101824;
+      --border: #203147;
+      --text: #eaf0f8;
+      --muted: #8fa2ba;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; margin-bottom: 20px; padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 1.35rem; }
+    .meta { color: var(--muted); font-size: 0.88rem; margin-top: 4px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .tg-btn {
+      background: var(--green); color: #051209; text-decoration: none;
+      padding: 9px 14px; border-radius: 8px; font-weight: 800; font-size: 0.9rem;
+    }
+    .logout-btn {
+      background: #1b2838; color: var(--text); border: 1px solid var(--border);
+      padding: 9px 14px; border-radius: 8px; font-weight: 700; cursor: pointer;
+    }
+    .banner {
+      background: rgba(34, 197, 94, 0.12); border: 1px solid rgba(34, 197, 94, 0.4);
+      padding: 14px 16px; border-radius: 12px; margin-bottom: 18px;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    }
+    .label { color: var(--muted); font-size: 0.8rem; margin-bottom: 6px; }
+    .value { font-size: 1.15rem; font-weight: 700; }
+    .buy { color: var(--green); font-weight: 700; }
+    .sell { color: var(--red); font-weight: 700; }
+    h2 { margin: 0 0 12px 0; font-size: 1.05rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .stack { display: grid; grid-template-columns: 1fr; gap: 18px; }
+    code { background: #0b111a; padding: 3px 7px; border-radius: 6px; color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>NOVA TRADE — Signaux en Direct</h1>
+      <div class="meta">Compte : <strong>{{ user.email }}</strong> • Tél : {{ user.phone }} • MAJ : <span id="last-update">—</span></div>
+    </div>
+    <div class="actions">
+      {% if telegram_group_link %}
+        <a class="tg-btn" href="{{ telegram_group_link }}" target="_blank" rel="noopener">Rejoindre le groupe Telegram</a>
+      {% endif %}
+      <form method="POST" action="/auth/logout" style="margin:0;">
+        <button type="submit" class="logout-btn">Déconnexion</button>
+      </form>
+    </div>
+  </header>
+
+  {% if just_registered %}
+    <div class="banner">
+      <strong>Bienvenue sur NOVA TRADE !</strong> Votre inscription est enregistrée.
+      {% if telegram_group_link %}
+        Cliquez sur <a href="{{ telegram_group_link }}" target="_blank" rel="noopener" style="color:#4ade80;font-weight:700;">Rejoindre le groupe Telegram</a> pour recevoir aussi les alertes sur Telegram.
+      {% endif %}
+    </div>
+  {% endif %}
+
+  <section class="grid">
+    <div class="card">
+      <div class="label">Mon code de parrainage</div>
+      <div class="value"><code>{{ user.referral_code }}</code></div>
+    </div>
+    <div class="card">
+      <div class="label">Filleuls inscrits</div>
+      <div class="value">{{ referrals_count }}</div>
+    </div>
+    <div class="card">
+      <div class="label">Signaux actifs</div>
+      <div class="value" id="kpi-active">0</div>
+    </div>
+    <div class="card">
+      <div class="label">Total signaux émis</div>
+      <div class="value" id="kpi-total">0</div>
+    </div>
+    <div class="card">
+      <div class="label">Pips nets</div>
+      <div class="value" id="kpi-pips">+0.00</div>
+    </div>
+  </section>
+
+  <div class="stack">
+    <div class="card">
+      <h2>Signaux actifs (en temps réel sur le site)</h2>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Signal</th>
+              <th>Actif</th>
+              <th>Sens</th>
+              <th>Entrée / Live</th>
+              <th>SL</th>
+              <th>TP1 (1.5R) / TP2 / TP3</th>
+              <th>Flottant</th>
+              <th>Statut</th>
+            </tr>
+          </thead>
+          <tbody id="active-signals-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Historique des signaux</h2>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Signal</th>
+              <th>Actif</th>
+              <th>Sens</th>
+              <th>Zone M15</th>
+              <th>Entrée</th>
+              <th>TP1 / TP2 / TP3</th>
+              <th>Résultat</th>
+              <th>Pips</th>
+            </tr>
+          </thead>
+          <tbody id="history-signals-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    async function fetchSignals() {
+      const res = await fetch('/api/signals-feed');
+      if (res.status === 401) {
+        window.location.href = '/';
+        return;
+      }
+      const data = await res.json();
+      document.getElementById('last-update').textContent = data.updated_at || '—';
+      document.getElementById('kpi-active').textContent = (data.active_signals || []).length;
+      document.getElementById('kpi-total').textContent = (data.statistics || {}).signals_generated || 0;
+      const netPips = Number((data.statistics || {}).net_pips || 0);
+      document.getElementById('kpi-pips').textContent = `${netPips >= 0 ? '+' : ''}${netPips.toFixed(2)}`;
+
+      const activeBody = document.getElementById('active-signals-body');
+      if (!data.active_signals || !data.active_signals.length) {
+        activeBody.innerHTML = '<tr><td colspan="8" style="color:#8fa2ba;">Aucun signal actif pour le moment.</td></tr>';
+      } else {
+        activeBody.innerHTML = data.active_signals.map(s => `
+          <tr>
+            <td>${s.signal_id}</td>
+            <td><strong>${s.symbol}</strong></td>
+            <td class="${s.direction === 'BUY' ? 'buy' : 'sell'}">${s.direction}</td>
+            <td>${s.entry_price} / ${s.live_price}</td>
+            <td>${s.sl}</td>
+            <td>${s.tp1} / ${s.tp2} / ${s.tp3}</td>
+            <td>${s.floating_pips} pips</td>
+            <td>${s.status}</td>
+          </tr>
+        `).join('');
+      }
+
+      const histBody = document.getElementById('history-signals-body');
+      if (!data.signals_history || !data.signals_history.length) {
+        histBody.innerHTML = '<tr><td colspan="8" style="color:#8fa2ba;">Aucun signal dans l\'historique.</td></tr>';
+      } else {
+        histBody.innerHTML = data.signals_history.map(h => {
+          const pips = (h.pips_result !== null && h.pips_result !== undefined)
+            ? `${Number(h.pips_result) >= 0 ? '+' : ''}${Number(h.pips_result).toFixed(2)}`
+            : '—';
+          return `
+            <tr>
+              <td>${h.signal_id}</td>
+              <td><strong>${h.symbol}</strong></td>
+              <td class="${h.direction === 'BUY' ? 'buy' : 'sell'}">${h.direction}</td>
+              <td>${h.zone_type}</td>
+              <td>${h.entry_price}</td>
+              <td>${h.tp1} / ${h.tp2} / ${h.tp3}</td>
+              <td>${h.result}</td>
+              <td>${pips}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+
+    fetchSignals();
+    setInterval(fetchSignals, 10000);
+  </script>
+</body>
+</html>
