@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NOVA TRADE — Connexion & Inscription</title>
+  <style>
+    :root {
+      --bg: #080d14;
+      --card: #101824;
+      --border: #203147;
+      --text: #eaf0f8;
+      --muted: #8fa2ba;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+      display: flex; align-items: center; justify-content: center; padding: 20px;
+    }
+    .box {
+      width: 100%; max-width: 440px; background: var(--card);
+      border: 1px solid var(--border); border-radius: 16px; padding: 24px;
+    }
+    h1 { margin: 0 0 6px 0; font-size: 1.45rem; }
+    .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 18px; }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 20px; }
+    .tab-btn {
+      padding: 10px; border-radius: 10px; border: 1px solid var(--border);
+      background: #0c131d; color: var(--muted); font-weight: 700; cursor: pointer;
+    }
+    .tab-btn.active { background: var(--accent); color: #061018; border-color: var(--accent); }
+    .field { margin-bottom: 14px; }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
+    input {
+      width: 100%; padding: 11px 12px; border-radius: 10px;
+      border: 1px solid var(--border); background: #0b111a; color: var(--text); font-size: 0.95rem;
+    }
+    .submit-btn {
+      width: 100%; padding: 12px; border-radius: 10px; border: none;
+      background: var(--accent); color: #061018; font-weight: 800; font-size: 1rem; cursor: pointer;
+    }
+    .error {
+      background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #fca5a5; padding: 10px 12px; border-radius: 10px; margin-bottom: 16px; font-size: 0.9rem;
+    }
+    .tg-box {
+      margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border);
+      font-size: 0.88rem; color: var(--muted);
+    }
+    .tg-link {
+      display: inline-block; margin-top: 8px; color: var(--accent); font-weight: 700; text-decoration: none;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>NOVA TRADE</h1>
+    <div class="sub">Plateforme de signaux multi-timeframe (H1 → M15 → M5 → M1)</div>
+
+    {% if error %}
+      <div class="error">{{ error }}</div>
+    {% endif %}
+
+    <div class="tabs">
+      <button type="button" id="btn-login" class="tab-btn {% if active_tab != 'register' %}active{% endif %}" onclick="switchTab('login')">
+        Connexion
+      </button>
+      <button type="button" id="btn-register" class="tab-btn {% if active_tab == 'register' %}active{% endif %}" onclick="switchTab('register')">
+        Inscription
+      </button>
+    </div>
+
+    <form id="form-login" method="POST" action="/auth/login" class="{% if active_tab == 'register' %}hidden{% endif %}">
+      <div class="field">
+        <label for="login-id">Gmail ou Numéro de téléphone</label>
+        <input id="login-id" name="identifier" type="text" placeholder="exemple@gmail.com ou +226..." required />
+      </div>
+      <div class="field">
+        <label for="login-pin">Code à 4 chiffres</label>
+        <input id="login-pin" name="pin" type="password" inputmode="numeric" pattern="\d{4}" maxlength="4" placeholder="••••" required />
+      </div>
+      <button type="submit" class="submit-btn">Se connecter</button>
+    </form>
+
+    <form id="form-register" method="POST" action="/auth/register" class="{% if active_tab != 'register' %}hidden{% endif %}">
+      <div class="field">
+        <label for="reg-email">Adresse Gmail</label>
+        <input id="reg-email" name="email" type="email" placeholder="nom@gmail.com" required />
+      </div>
+      <div class="field">
+        <label for="reg-phone">Numéro de téléphone</label>
+        <input id="reg-phone" name="phone" type="tel" placeholder="+226 70 00 00 00" required />
+      </div>
+      <div class="field">
+        <label for="reg-pin">Choisissez votre code à 4 chiffres</label>
+        <input id="reg-pin" name="pin" type="password" inputmode="numeric" pattern="\d{4}" maxlength="4" placeholder="4 chiffres (ex: 4829)" required />
+      </div>
+      <div class="field">
+        <label for="reg-ref">Code de parrainage (optionnel)</label>
+        <input id="reg-ref" name="referral_code" type="text" value="{{ ref_prefill or '' }}" placeholder="Ex: NT1A2B3C" />
+      </div>
+      <button type="submit" class="submit-btn">Créer mon compte</button>
+    </form>
+
+    {% if telegram_group_link %}
+      <div class="tg-box">
+        Les signaux sont aussi diffusés sur Telegram :
+        <div><a class="tg-link" href="{{ telegram_group_link }}" target="_blank" rel="noopener">➤ Rejoindre le groupe Telegram</a></div>
+      </div>
+    {% endif %}
+  </div>
+
+  <script>
+    function switchTab(tab) {
+      const isLogin = tab === 'login';
+      document.getElementById('form-login').classList.toggle('hidden', !isLogin);
+      document.getElementById('form-register').classList.toggle('hidden', isLogin);
+      document.getElementById('btn-login').classList.toggle('active', isLogin);
+      document.getElementById('btn-register').classList.toggle('active', !isLogin);
+    }
+  </script>
+</body>
+</html>
