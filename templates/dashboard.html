@@ -3,215 +3,423 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NOVA TRADE — Signaux en Direct</title>
+  <title>NOVA TRADE</title>
   <style>
     :root {
-      --bg: #070b12;
-      --panel: #0e1522;
-      --panel-2: #141e30;
-      --border: #22324d;
-      --text: #eef4fc;
-      --muted: #8fa3bd;
-      --accent: #38bdf8;
-      --accent-2: #6366f1;
-      --green: #22c55e;
-      --green-bg: rgba(34, 197, 94, 0.14);
-      --red: #ef4444;
-      --red-bg: rgba(239, 68, 68, 0.14);
+      --bg: #060911;
+      --surface: #0d1322;
+      --surface-2: #131c31;
+      --border: #233252;
+      --text: #f4f7fb;
+      --muted: #8fa2c2;
+      --cyan: #00d4ff;
+      --violet: #7c5cff;
+      --gold: #ffb703;
+      --buy: #16db65;
+      --buy-bg: rgba(22, 219, 101, 0.14);
+      --sell: #ff4d6d;
+      --sell-bg: rgba(255, 77, 109, 0.14);
     }
 
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    * {
+      box-sizing: border-box;
+      font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
 
     body {
       margin: 0;
-      background: radial-gradient(circle at top right, #111d33 0%, var(--bg) 52%);
-      color: var(--text);
       min-height: 100vh;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 12% 8%, rgba(0, 212, 255, 0.14), transparent 36%),
+        radial-gradient(circle at 88% 12%, rgba(124, 92, 255, 0.16), transparent 40%),
+        var(--bg);
     }
 
-    .flash-bar {
-      background: #0a101b;
-      border-bottom: 1px solid var(--border);
-      padding: 8px 18px;
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      font-size: 0.82rem;
-      overflow-x: auto;
-      white-space: nowrap;
-    }
-    .flash-tag {
-      background: linear-gradient(90deg, var(--accent), var(--accent-2));
-      color: #050a12;
-      font-weight: 800;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 0.72rem;
-      text-transform: uppercase;
-    }
-    .flash-item { color: var(--muted); }
-    .flash-item strong { color: var(--text); font-weight: 600; }
-
-    .container {
-      max-width: 1120px;
+    .wrap {
+      max-width: 1080px;
       margin: 0 auto;
-      padding: 18px;
+      padding: 18px 16px 40px;
     }
 
-    .topbar {
+    /* En-tête moderne avec logo SVG */
+    .header {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 14px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 16px;
       padding: 16px 20px;
-      margin-bottom: 16px;
+      border-radius: 20px;
+      background: linear-gradient(135deg, rgba(19, 28, 49, 0.95), rgba(13, 19, 34, 0.95));
+      border: 1px solid var(--border);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+      margin-bottom: 18px;
     }
-    .brand { display: flex; align-items: center; gap: 12px; }
-    .brand-logo {
-      width: 42px; height: 42px; border-radius: 12px;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      display: grid; place-items: center; font-weight: 900; color: #06101b; font-size: 1.05rem;
-    }
-    .brand h1 { margin: 0; font-size: 1.25rem; }
-    .brand-sub { color: var(--muted); font-size: 0.84rem; margin-top: 2px; }
 
-    .header-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-title {
+      font-size: 1.25rem;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      background: linear-gradient(90deg, #ffffff, var(--cyan));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .brand-user {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
     .btn {
-      border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
-      padding: 9px 14px; border-radius: 10px; font-weight: 700; font-size: 0.86rem;
-      cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 0.84rem;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: transform 0.15s ease, border-color 0.15s ease;
     }
-    .btn:hover { border-color: var(--accent); }
-    .btn-tg { background: var(--green); color: #041309; border-color: transparent; font-weight: 800; }
-    .btn-primary { background: var(--accent); color: #041019; border-color: transparent; font-weight: 800; }
 
-    .nav-toolbar {
+    .btn:hover {
+      transform: translateY(-1px);
+      border-color: var(--cyan);
+    }
+
+    .btn-cyan {
+      background: linear-gradient(135deg, var(--cyan), #3b82f6);
+      color: #04101c;
+      border: none;
+      font-weight: 800;
+    }
+
+    .btn-tg {
+      background: linear-gradient(135deg, #16db65, #0ea5e9);
+      color: #04110b;
+      border: none;
+      font-weight: 800;
+    }
+
+    .welcome-banner {
+      background: linear-gradient(90deg, rgba(22, 219, 101, 0.16), rgba(0, 212, 255, 0.14));
+      border: 1px solid rgba(22, 219, 101, 0.45);
+      border-radius: 16px;
+      padding: 14px 18px;
+      margin-bottom: 18px;
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 12px;
-      margin-bottom: 18px;
-    }
-    .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
-    .tab-btn {
-      background: var(--panel); color: var(--muted); border: 1px solid var(--border);
-      padding: 9px 15px; border-radius: 999px; font-weight: 700; font-size: 0.85rem; cursor: pointer;
-    }
-    .tab-btn.active { background: var(--accent); color: #051018; border-color: var(--accent); }
-
-    .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    select, .search-input {
-      background: var(--panel); color: var(--text); border: 1px solid var(--border);
-      padding: 8px 11px; border-radius: 10px; font-size: 0.84rem;
     }
 
-    .banner {
-      background: linear-gradient(90deg, rgba(34, 197, 94, 0.16), rgba(56, 189, 248, 0.12));
-      border: 1px solid rgba(34, 197, 94, 0.45);
-      border-radius: 14px; padding: 14px 18px; margin-bottom: 18px;
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    /* Navigation séparée : Accueil | Historique | Parrainage */
+    .nav-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
     }
 
-    .kpi-grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-      gap: 12px; margin-bottom: 20px;
-    }
-    .kpi-card {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
-    }
-    .kpi-label { color: var(--muted); font-size: 0.78rem; margin-bottom: 6px; }
-    .kpi-val { font-size: 1.3rem; font-weight: 800; }
-
-    .section-card {
-      background: var(--panel); border: 1px solid var(--border);
-      border-radius: 16px; padding: 18px; margin-bottom: 18px;
-    }
-    .section-head {
-      display: flex; justify-content: space-between; align-items: center;
-      margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
-    }
-    .section-head h2 { margin: 0; font-size: 1.08rem; }
-    .pill {
-      font-size: 0.75rem; font-weight: 700; padding: 3px 9px; border-radius: 999px;
-      background: var(--panel-2); color: var(--accent); border: 1px solid var(--border);
+    .nav-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      background: var(--surface);
+      padding: 6px;
+      border-radius: 16px;
+      border: 1px solid var(--border);
     }
 
-    .feed-list { display: grid; gap: 12px; }
-    .signal-card {
-      background: var(--panel-2); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
+    .nav-pill {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 9px 16px;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 0.86rem;
+      cursor: pointer;
     }
-    .signal-top {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px;
-    }
-    .badge-buy {
-      background: var(--green-bg); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.4);
-      padding: 3px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 800;
-    }
-    .badge-sell {
-      background: var(--red-bg); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4);
-      padding: 3px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 800;
-    }
-    .levels-grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 8px; margin-top: 10px;
-    }
-    .lvl-box {
-      background: #0c1320; border: 1px solid #1c2b42; border-radius: 10px; padding: 8px 10px;
-    }
-    .lvl-box span { display: block; font-size: 0.72rem; color: var(--muted); }
-    .lvl-box strong { font-size: 0.9rem; }
 
-    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
-    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-size: 0.76rem; text-transform: uppercase; }
+    .nav-pill.active {
+      background: linear-gradient(135deg, var(--violet), var(--cyan));
+      color: #050a14;
+      font-weight: 800;
+    }
 
-    .ref-card { max-width: 620px; }
-    .ref-code-box {
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      background: #0a101b; border: 1px dashed var(--accent); border-radius: 10px;
-      padding: 10px 12px; margin: 12px 0;
+    .toolbar-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
     }
-    .ref-code-box code { color: var(--accent); font-weight: 800; font-size: 1.05rem; }
-    .copy-msg { font-size: 0.8rem; color: #4ade80; min-height: 18px; margin-top: 6px; }
-    .side-list { display: grid; gap: 10px; font-size: 0.86rem; color: var(--muted); margin-top: 14px; }
-    .side-row {
-      display: flex; justify-content: space-between; align-items: center;
-      background: var(--panel-2); padding: 10px 12px; border-radius: 10px;
+
+    select {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 9px 12px;
+      border-radius: 12px;
+      font-size: 0.84rem;
+      font-weight: 600;
     }
-    .side-row strong { color: var(--text); }
-    .hidden { display: none; }
+
+    /* Cartes de signal épurées : Paire, BUY/SELL, Entrée, SL, TP */
+    .signals-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+      gap: 16px;
+    }
+
+    .trade-card {
+      background: linear-gradient(160deg, var(--surface-2), var(--surface));
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 18px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .trade-card.is-buy {
+      border-top: 3px solid var(--buy);
+    }
+
+    .trade-card.is-sell {
+      border-top: 3px solid var(--sell);
+    }
+
+    .trade-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .pair-name {
+      font-size: 1.3rem;
+      font-weight: 900;
+      letter-spacing: 0.02em;
+    }
+
+    .side-pill {
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 900;
+      letter-spacing: 0.04em;
+    }
+
+    .side-buy {
+      background: var(--buy-bg);
+      color: var(--buy);
+      border: 1px solid rgba(22, 219, 101, 0.45);
+    }
+
+    .side-sell {
+      background: var(--sell-bg);
+      color: var(--sell);
+      border: 1px solid rgba(255, 77, 109, 0.45);
+    }
+
+    .price-rows {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .price-box {
+      background: rgba(6, 9, 17, 0.65);
+      border: 1px solid rgba(35, 50, 82, 0.85);
+      border-radius: 14px;
+      padding: 10px 12px;
+    }
+
+    .price-box.full {
+      grid-column: 1 / -1;
+    }
+
+    .price-label {
+      font-size: 0.72rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 3px;
+    }
+
+    .price-val {
+      font-size: 1.02rem;
+      font-weight: 800;
+    }
+
+    .val-sl { color: var(--sell); }
+    .val-tp { color: var(--buy); }
+
+    .card-foot {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(35, 50, 82, 0.75);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 20px;
+    }
+
+    .panel h2 {
+      margin: 0 0 14px 0;
+      font-size: 1.1rem;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.86rem;
+    }
+
+    th, td {
+      padding: 11px 10px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      color: var(--muted);
+      font-size: 0.75rem;
+      text-transform: uppercase;
+    }
+
+    .ref-box {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface-2);
+      border: 1px dashed var(--cyan);
+      border-radius: 14px;
+      padding: 14px 16px;
+      margin: 14px 0;
+    }
+
+    .ref-code {
+      font-size: 1.15rem;
+      font-weight: 900;
+      color: var(--gold);
+      letter-spacing: 0.06em;
+    }
+
+    .stats-mini {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+
+    .stat-tile {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+    }
+
+    .stat-tile span {
+      display: block;
+      font-size: 0.76rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .stat-tile strong {
+      font-size: 1.15rem;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: linear-gradient(135deg, var(--cyan), var(--violet));
+      color: #050911;
+      font-weight: 800;
+      padding: 10px 16px;
+      border-radius: 12px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(8px);
+      transition: 0.2s ease;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .hidden {
+      display: none;
+    }
   </style>
 </head>
 <body>
-  <div class="flash-bar">
-    <span class="flash-tag">En direct</span>
-    <span class="flash-item">Signaux & actualités de marché en temps réel</span>
-    <span class="flash-item">•</span>
-    <span class="flash-item">MAJ : <strong id="flash-time">Chargement...</strong></span>
-  </div>
-
-  <div class="container">
-    <header class="topbar">
+  <div class="wrap">
+    <!-- En-tête avec logo SVG -->
+    <header class="header">
       <div class="brand">
-        <div class="brand-logo">NT</div>
+        <svg width="44" height="44" viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Logo NOVA TRADE">
+          <defs>
+            <linearGradient id="ntGrad" x1="0" y1="0" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#00D4FF"/>
+              <stop offset="55%" stop-color="#7C5CFF"/>
+              <stop offset="100%" stop-color="#16DB65"/>
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="40" height="40" rx="13" fill="#0A1020" stroke="url(#ntGrad)" stroke-width="2.5"/>
+          <path d="M12 29V15L22 26V15" stroke="#00D4FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M26 16H34M30 16V29" stroke="#16DB65" stroke-width="3" stroke-linecap="round"/>
+        </svg>
         <div>
-          <h1>NOVA TRADE</h1>
-          <div class="brand-sub">
-            Compte : <strong>{{ user.email }}</strong> • Tél : {{ user.phone }}
-          </div>
+          <div class="brand-title">NOVA TRADE</div>
+          <div class="brand-user">{{ user.email }} • <span id="sync-clock">En direct</span></div>
         </div>
       </div>
 
       <div class="header-actions">
-        <button type="button" class="btn btn-primary" onclick="refreshAll()">↻ Actualiser</button>
+        <button type="button" class="btn" id="sound-toggle" onclick="toggleSound()">🔔 Alerte : OFF</button>
+        <button type="button" class="btn btn-cyan" onclick="loadFeed()">↻ Actualiser</button>
         {% if telegram_group_link %}
-          <a class="btn btn-tg" href="{{ telegram_group_link }}" target="_blank" rel="noopener">
-            ✈ Groupe Telegram
-          </a>
+          <a class="btn btn-tg" href="{{ telegram_group_link }}" target="_blank" rel="noopener">Telegram</a>
         {% endif %}
         <form method="POST" action="/auth/logout" style="margin:0;">
           <button type="submit" class="btn">Déconnexion</button>
@@ -220,270 +428,269 @@
     </header>
 
     {% if just_registered %}
-      <div class="banner">
-        <div>
-          <strong>Bienvenue sur NOVA TRADE !</strong> Ton inscription est enregistrée.
-        </div>
+      <div class="welcome-banner">
+        <div><strong>Bienvenue sur NOVA TRADE.</strong> Ton compte est prêt.</div>
         {% if telegram_group_link %}
-          <a class="btn btn-tg" href="{{ telegram_group_link }}" target="_blank" rel="noopener">
-            Rejoindre le groupe Telegram
-          </a>
+          <a class="btn btn-tg" href="{{ telegram_group_link }}" target="_blank" rel="noopener">Rejoindre le groupe Telegram</a>
         {% endif %}
       </div>
     {% endif %}
 
-    <section class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">Signaux actifs</div>
-        <div class="kpi-val" id="kpi-active">0</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Total signaux émis</div>
-        <div class="kpi-val" id="kpi-total">0</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Filleuls inscrits</div>
-        <div class="kpi-val">{{ referrals_count }}</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Pips nets</div>
-        <div class="kpi-val" id="kpi-pips">+0.00</div>
-      </div>
-    </section>
-
-    <!-- Navigation dédiée : Accueil (Signaux) | Historique | Parrainage -->
-    <div class="nav-toolbar">
-      <div class="tabs">
-        <button type="button" class="tab-btn active" data-view="home" onclick="setView('home', this)">Accueil (Signaux)</button>
-        <button type="button" class="tab-btn" data-view="history" onclick="setView('history', this)">Historique des trades</button>
-        <button type="button" class="tab-btn" data-view="referral" onclick="setView('referral', this)">Parrainage</button>
+    <!-- Navigation séparée -->
+    <div class="nav-bar">
+      <div class="nav-pills">
+        <button type="button" class="nav-pill active" onclick="switchPage('home', this)">Accueil (Signaux)</button>
+        <button type="button" class="nav-pill" onclick="switchPage('history', this)">Historique</button>
+        <button type="button" class="nav-pill" onclick="switchPage('referral', this)">Parrainage</button>
       </div>
 
-      <div class="filters" id="signal-filters">
-        <select id="filter-symbol" onchange="renderViews()">
-          <option value="ALL">Tous les actifs</option>
+      <div class="toolbar-right" id="filter-bar">
+        <select id="pair-filter" onchange="renderAll()">
+          <option value="ALL">Toutes les paires</option>
         </select>
-        <select id="filter-dir" onchange="renderViews()">
+        <select id="side-filter" onchange="renderAll()">
           <option value="ALL">BUY & SELL</option>
-          <option value="BUY">BUY uniquement</option>
-          <option value="SELL">SELL uniquement</option>
+          <option value="BUY">BUY</option>
+          <option value="SELL">SELL</option>
         </select>
-        <input id="filter-search" class="search-input" type="text" placeholder="Rechercher..." oninput="renderViews()" />
       </div>
     </div>
 
-    <!-- 1. ACCUEIL : UNIQUEMENT LES SIGNAUX -->
-    <section id="sec-home" class="section-card">
-      <div class="section-head">
-        <h2>📡 Signaux en Direct</h2>
-        <span class="pill" id="active-count-pill">0 actif</span>
-      </div>
-      <div id="active-feed" class="feed-list"></div>
+    <!-- 1. ACCUEIL : UNIQUEMENT LES SIGNAUX SIMPLES (Paire, BUY/SELL, Entrée, SL, TP) -->
+    <section id="page-home">
+      <div id="signals-container" class="signals-grid"></div>
     </section>
 
-    <!-- 2. HISTORIQUE DES TRADES (PAGE/VUE À PART) -->
-    <section id="sec-history" class="section-card hidden">
-      <div class="section-head">
-        <h2>🗂️ Historique des Trades</h2>
-        <span class="pill" id="history-count-pill">0 trade</span>
-      </div>
+    <!-- 2. HISTORIQUE SÉPARÉ -->
+    <section id="page-history" class="panel hidden">
+      <h2>Historique des trades</h2>
       <div style="overflow-x:auto;">
         <table>
           <thead>
             <tr>
-              <th>Signal</th>
-              <th>Actif</th>
+              <th>Paire</th>
               <th>Sens</th>
-              <th>Zone M15</th>
               <th>Entrée</th>
+              <th>SL</th>
               <th>TP1 / TP2 / TP3</th>
               <th>Résultat</th>
-              <th>Pips</th>
             </tr>
           </thead>
-          <tbody id="history-body"></tbody>
+          <tbody id="history-rows"></tbody>
         </table>
       </div>
     </section>
 
-    <!-- 3. PARRAINAGE (PAGE/VUE À PART) -->
-    <section id="sec-referral" class="section-card ref-card hidden">
-      <div class="section-head">
-        <h2>🎁 Code de Parrainage</h2>
-        <span class="pill">{{ referrals_count }} filleul(s)</span>
-      </div>
-      <div style="font-size:0.88rem; color:var(--muted);">
-        Partage ton code ou ton lien d'invitation pour enregistrer tes filleuls :
+    <!-- 3. PARRAINAGE SÉPARÉ -->
+    <section id="page-referral" class="panel hidden">
+      <h2>Parrainage</h2>
+      <div style="color:var(--muted); font-size:0.9rem;">
+        Partage ton code ou ton lien d'invitation pour parrainer de nouveaux membres.
       </div>
 
-      <div class="ref-code-box">
-        <code id="my-ref-code">{{ user.referral_code }}</code>
-        <button type="button" class="btn" onclick="copyText('{{ user.referral_code }}', 'Code copié !')">Copier</button>
-      </div>
-
-      <button type="button" class="btn btn-primary" style="width:100%; justify-content:center;" onclick="copyInviteLink()">
-        Copier le lien d'invitation
-      </button>
-      <div id="copy-feedback" class="copy-msg"></div>
-
-      <div class="side-list">
-        <div class="side-row">
-          <span>Groupe Telegram</span>
-          <strong>{% if telegram_group_link %}<a href="{{ telegram_group_link }}" target="_blank" rel="noopener" style="color:var(--accent);">Rejoindre</a>{% else %}À configurer{% endif %}</strong>
+      <div class="ref-box">
+        <div>
+          <div style="font-size:0.75rem; color:var(--muted);">Ton code de parrainage</div>
+          <div class="ref-code" id="my-ref-code">{{ user.referral_code }}</div>
         </div>
-        <div class="side-row">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn" onclick="copyText('{{ user.referral_code }}', 'Code copié')">Copier le code</button>
+          <button type="button" class="btn btn-cyan" onclick="copyInvite()">Copier le lien</button>
+        </div>
+      </div>
+
+      <div class="stats-mini">
+        <div class="stat-tile">
+          <span>Filleuls inscrits</span>
+          <strong>{{ referrals_count }}</strong>
+        </div>
+        <div class="stat-tile">
+          <span>Groupe Telegram</span>
+          <strong>{% if telegram_group_link %}<a href="{{ telegram_group_link }}" target="_blank" rel="noopener" style="color:var(--cyan); text-decoration:none;">Ouvrir</a>{% else %}Non défini{% endif %}</strong>
+        </div>
+        <div class="stat-tile">
           <span>Groupe WhatsApp</span>
-          <strong>Bientôt disponible</strong>
+          <strong style="color:var(--gold);">À venir</strong>
         </div>
       </div>
     </section>
   </div>
 
+  <div id="toast" class="toast">Copié</div>
+
   <script>
-    let latestState = { active_signals: [], signals_history: [], statistics: {}, symbols: [] };
-    let currentView = 'home';
+    let feedData = { active_signals: [], signals_history: [], symbols: [] };
+    let soundEnabled = false;
+    let knownIds = new Set();
+    let firstLoad = true;
 
-    function setView(view, btnEl) {
-      currentView = view;
-      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-      if (btnEl) btnEl.classList.add('active');
-
-      document.getElementById('sec-home').classList.toggle('hidden', view !== 'home');
-      document.getElementById('sec-history').classList.toggle('hidden', view !== 'history');
-      document.getElementById('sec-referral').classList.toggle('hidden', view !== 'referral');
-      document.getElementById('signal-filters').classList.toggle('hidden', view === 'referral');
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 2200);
     }
 
-    function matchesFilters(item) {
-      const symFilter = document.getElementById('filter-symbol').value;
-      const dirFilter = document.getElementById('filter-dir').value;
-      const q = (document.getElementById('filter-search').value || '').trim().toLowerCase();
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      document.getElementById('sound-toggle').textContent = soundEnabled ? '🔔 Alerte : ON' : '🔔 Alerte : OFF';
+      showToast(soundEnabled ? 'Alerte sonore activée' : 'Alerte sonore désactivée');
+    }
 
-      if (symFilter !== 'ALL' && item.symbol !== symFilter) return false;
-      if (dirFilter !== 'ALL' && item.direction !== dirFilter) return false;
-      if (q) {
-        const hay = `${item.signal_id || ''} ${item.symbol || ''} ${item.zone_type || ''} ${item.result || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
+    function playBeep() {
+      if (!soundEnabled) return;
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = 880;
+        gain.gain.value = 0.08;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        setTimeout(() => { osc.stop(); ctx.close(); }, 180);
+      } catch (e) {}
+    }
+
+    function switchPage(page, btn) {
+      document.querySelectorAll('.nav-pill').forEach(p => p.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      document.getElementById('page-home').classList.toggle('hidden', page !== 'home');
+      document.getElementById('page-history').classList.toggle('hidden', page !== 'history');
+      document.getElementById('page-referral').classList.toggle('hidden', page !== 'referral');
+      document.getElementById('filter-bar').classList.toggle('hidden', page === 'referral');
+    }
+
+    function matches(item) {
+      const pair = document.getElementById('pair-filter').value;
+      const side = document.getElementById('side-filter').value;
+      if (pair !== 'ALL' && item.symbol !== pair) return false;
+      if (side !== 'ALL' && item.direction !== side) return false;
       return true;
     }
 
-    function renderViews() {
-      const activeList = (latestState.active_signals || []).filter(matchesFilters);
-      const historyList = (latestState.signals_history || []).filter(matchesFilters);
+    function copySignal(s) {
+      const tpLine = `TP1: ${s.tp1} | TP2: ${s.tp2} | TP3: ${s.tp3}`;
+      const text = `${s.symbol} — ${s.direction}\nEntrée : ${s.entry_price}\nSL : ${s.sl}\n${tpLine}`;
+      navigator.clipboard?.writeText(text);
+      showToast(`Signal ${s.symbol} copié`);
+    }
 
-      document.getElementById('active-count-pill').textContent = `${activeList.length} actif(s)`;
-      document.getElementById('history-count-pill').textContent = `${historyList.length} trade(s)`;
+    function copyText(val, msg) {
+      navigator.clipboard?.writeText(val);
+      showToast(msg || 'Copié');
+    }
 
-      const activeFeed = document.getElementById('active-feed');
-      if (!activeList.length) {
-        activeFeed.innerHTML = `
-          <div class="signal-card" style="color:var(--muted);">
-            Aucun signal actif pour le moment. Les nouveaux signaux apparaîtront ici dès leur validation.
+    function copyInvite() {
+      const code = document.getElementById('my-ref-code').textContent.trim();
+      const url = `${window.location.origin}/?ref=${encodeURIComponent(code)}`;
+      copyText(url, 'Lien d\'invitation copié');
+    }
+
+    function renderAll() {
+      const active = (feedData.active_signals || []).filter(matches);
+      const history = (feedData.signals_history || []).filter(matches);
+
+      const container = document.getElementById('signals-container');
+      if (!active.length) {
+        container.innerHTML = `
+          <div class="trade-card">
+            <div style="color:var(--muted); font-size:0.95rem;">Aucun signal actif pour le moment.</div>
           </div>
         `;
       } else {
-        activeFeed.innerHTML = activeList.map(s => {
-          const badge = s.direction === 'BUY'
-            ? '<span class="badge-buy">ACHAT • BUY</span>'
-            : '<span class="badge-sell">VENTE • SELL</span>';
+        container.innerHTML = active.map((s, idx) => {
+          const isBuy = s.direction === 'BUY';
+          const safeJson = JSON.stringify(s).replace(/"/g, '&quot;');
           return `
-            <article class="signal-card">
-              <div class="signal-top">
-                <div>
-                  <strong>${s.symbol}</strong> ${badge}
-                  <span class="pill" style="margin-left:6px;">${s.zone_type || 'ZONE'}</span>
+            <article class="trade-card ${isBuy ? 'is-buy' : 'is-sell'}">
+              <div class="trade-head">
+                <div class="pair-name">${s.symbol}</div>
+                <span class="side-pill ${isBuy ? 'side-buy' : 'side-sell'}">${s.direction}</span>
+              </div>
+              <div class="price-rows">
+                <div class="price-box">
+                  <div class="price-label">Entrée</div>
+                  <div class="price-val">${s.entry_price}</div>
                 </div>
-                <div style="font-size:0.78rem; color:var(--muted);">
-                  ${s.sent_at || ''} • <strong>${s.status}</strong>
+                <div class="price-box">
+                  <div class="price-label">SL</div>
+                  <div class="price-val val-sl">${s.sl}</div>
+                </div>
+                <div class="price-box full">
+                  <div class="price-label">TP (TP1 • TP2 • TP3)</div>
+                  <div class="price-val val-tp">${s.tp1} • ${s.tp2} • ${s.tp3}</div>
                 </div>
               </div>
-              <div style="font-size:0.82rem; color:var(--muted);">
-                ID : <code>${s.signal_id}</code> • Prix live : <strong>${s.live_price}</strong> • Flottant : <strong>${s.floating_pips} pips</strong>
-              </div>
-              <div class="levels-grid">
-                <div class="lvl-box"><span>Entrée</span><strong>${s.entry_price}</strong></div>
-                <div class="lvl-box"><span>Stop-Loss</span><strong>${s.sl}</strong></div>
-                <div class="lvl-box"><span>TP1 (1.5R)</span><strong>${s.tp1}</strong></div>
-                <div class="lvl-box"><span>TP2 (2x TP1)</span><strong>${s.tp2}</strong></div>
-                <div class="lvl-box"><span>TP3 (Liq. Maj)</span><strong>${s.tp3}</strong></div>
+              <div class="card-foot">
+                <span>${s.sent_at || ''}</span>
+                <button type="button" class="btn" style="padding:6px 10px; font-size:0.78rem;" onclick="copySignal(${safeJson})">Copier</button>
               </div>
             </article>
           `;
         }).join('');
       }
 
-      const histBody = document.getElementById('history-body');
-      if (!historyList.length) {
-        histBody.innerHTML = '<tr><td colspan="8" style="color:var(--muted);">Aucun trade dans l\'historique pour le moment.</td></tr>';
+      const tbody = document.getElementById('history-rows');
+      if (!history.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">Aucun trade dans l\'historique.</td></tr>';
       } else {
-        histBody.innerHTML = historyList.map(h => {
-          const pips = (h.pips_result !== null && h.pips_result !== undefined)
-            ? `${Number(h.pips_result) >= 0 ? '+' : ''}${Number(h.pips_result).toFixed(2)}`
-            : '—';
-          const dirClass = h.direction === 'BUY' ? 'badge-buy' : 'badge-sell';
+        tbody.innerHTML = history.map(h => {
+          const isBuy = h.direction === 'BUY';
           return `
             <tr>
-              <td>${h.signal_id}</td>
               <td><strong>${h.symbol}</strong></td>
-              <td><span class="${dirClass}">${h.direction}</span></td>
-              <td>${h.zone_type}</td>
+              <td><span class="side-pill ${isBuy ? 'side-buy' : 'side-sell'}" style="padding:3px 9px; font-size:0.72rem;">${h.direction}</span></td>
               <td>${h.entry_price}</td>
-              <td>${h.tp1} / ${h.tp2} / ${h.tp3}</td>
-              <td><strong>${h.result}</strong></td>
-              <td>${pips}</td>
+              <td class="val-sl"><strong>${h.sl}</strong></td>
+              <td class="val-tp"><strong>${h.tp1} / ${h.tp2} / ${h.tp3}</strong></td>
+              <td><strong>${h.result || '—'}</strong></td>
             </tr>
           `;
         }).join('');
       }
     }
 
-    async function refreshAll() {
+    async function loadFeed() {
       const res = await fetch('/api/signals-feed');
       if (res.status === 401) {
         window.location.href = '/';
         return;
       }
       const data = await res.json();
-      latestState = data;
+      feedData = data;
 
-      document.getElementById('flash-time').textContent = data.updated_at || '—';
-      document.getElementById('kpi-active').textContent = (data.active_signals || []).length;
-      document.getElementById('kpi-total').textContent = (data.statistics || {}).signals_generated || 0;
-      const netPips = Number((data.statistics || {}).net_pips || 0);
-      document.getElementById('kpi-pips').textContent = `${netPips >= 0 ? '+' : ''}${netPips.toFixed(2)}`;
+      const currentIds = new Set((data.active_signals || []).map(x => x.signal_id));
+      if (!firstLoad) {
+        for (const id of currentIds) {
+          if (!knownIds.has(id)) {
+            playBeep();
+            showToast('Nouveau signal reçu');
+            break;
+          }
+        }
+      }
+      knownIds = currentIds;
+      firstLoad = false;
 
-      const symSelect = document.getElementById('filter-symbol');
-      const currentSym = symSelect.value;
-      const syms = data.symbols || [];
-      if (syms.length && symSelect.options.length <= 1) {
-        syms.forEach(s => {
+      document.getElementById('sync-clock').textContent = data.updated_at || 'En direct';
+
+      const select = document.getElementById('pair-filter');
+      if (select.options.length <= 1 && Array.isArray(data.symbols)) {
+        data.symbols.forEach(sym => {
           const opt = document.createElement('option');
-          opt.value = s;
-          opt.textContent = s;
-          symSelect.appendChild(opt);
+          opt.value = sym;
+          opt.textContent = sym;
+          select.appendChild(opt);
         });
-        symSelect.value = currentSym || 'ALL';
       }
 
-      renderViews();
+      renderAll();
     }
 
-    function copyText(val, label) {
-      navigator.clipboard?.writeText(val);
-      const el = document.getElementById('copy-feedback');
-      el.textContent = label || 'Copié !';
-      setTimeout(() => { el.textContent = ''; }, 2500);
-    }
-
-    function copyInviteLink() {
-      const code = document.getElementById('my-ref-code').textContent.trim();
-      const link = `${window.location.origin}/?ref=${encodeURIComponent(code)}`;
-      copyText(link, 'Lien d\'invitation copié !');
-    }
-
-    refreshAll();
-    setInterval(refreshAll, 10000);
+    loadFeed();
+    setInterval(loadFeed, 10000);
   </script>
 </body>
 </html>
