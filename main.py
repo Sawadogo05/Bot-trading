@@ -1,6 +1,8 @@
 import os
+import re
 import time
 import json
+import secrets
 import logging
 import threading
 from datetime import datetime, timedelta, timezone
@@ -8,7 +10,17 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
-from flask import Flask
+from flask import (
+    Flask,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from flask_sqlalchemy import SQLAlchemy
+from werkzeug.security import check_password_hash, generate_password_hash
 
 # ==========================================
 # CONFIGURATION ET LOGS
@@ -21,7 +33,7 @@ logging.basicConfig(
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
 TELEGRAM_CHANNEL_ID = os.environ.get("TELEGRAM_CHANNEL_ID", "").strip()
-TELEGRAM_OWNER_ID = os.environ.get("TELEGRAM_OWNER_ID", "5459538739").strip()
+TELEGRAM_GROUP_LINK = os.environ.get("TELEGRAM_GROUP_LINK", "").strip()
 
 _raw_symbols = os.environ.get("WATCHED_SYMBOLS", "BTCUSD,XAUUSD").strip()
 SYMBOLS = [s.strip().upper() for s in _raw_symbols.split(",") if s.strip()] or ["BTCUSD", "XAUUSD"]
@@ -49,6 +61,7 @@ WEEKLY_REPORTS_FILE = data_path("weekly_reports.json")
 NEWS_ALERTS_FILE = data_path("sent_news_alerts.json")
 COOLDOWN_FILE = data_path("symbol_cooldowns.json")
 M1_SETUPS_FILE = data_path("pending_m1_confirmations.json")
+DB_FILE = data_path("nova_trade_users.db")
 
 ECONOMIC_CALENDAR_URL = os.environ.get("ECONOMIC_CALENDAR_URL", "").strip()
 ECONOMIC_EVENTS_JSON = os.environ.get("ECONOMIC_EVENTS_JSON", "").strip()
@@ -62,6 +75,56 @@ BIQUOTE_BASE_URL = "https://biquote.io/api"
 _threads_started = False
 _threads_lock = threading.Lock()
 _json_lock = threading.Lock()
+
+
+# ==========================================
+# APPLICATION FLASK & BASE UTILISATEURS
+# ==========================================
+
+app = Flask(__name__)
+app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get("DATABASE_URL") or f"sqlite:///{DB_FILE}"
+app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+
+db = SQLAlchemy(app)
+
+
+class User(db.Model):
+    __tablename__ = "users"
+
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(180), unique=True, nullable=False, index=True)
+    phone = db.Column(db.String(40), unique=True, nullable=False, index=True)
+    pin_hash = db.Column(db.String(255), nullable=False)
+    referral_code = db.Column(db.String(20), unique=True, nullable=False, index=True)
+    referred_by = db.Column(db.String(20), nullable=True, index=True)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+def normalize_phone(raw_phone: str) -> str:
+    digits = re.sub(r"[^\d+]", "", str(raw_phone or "").strip())
+    if digits.startswith("00"):
+        digits = "+" + digits[2:]
+    return digits
+
+
+def is_valid_pin4(pin: str) -> bool:
+    return bool(re.fullmatch(r"\d{4}", str(pin or "").strip()))
+
+
+def generate_unique_referral_code() -> str:
+    for _ in range(20):
+        code = "NT" + secrets.token_hex(3).upper()
+        if not User.query.filter_by(referral_code=code).first():
+            return code
+    return "NT" + secrets.token_hex(5).upper()
+
+
+def get_current_user():
+    user_id = session.get("user_id")
+    if not user_id:
+        return None
+    return db.session.get(User, user_id)
 
 
 # ==========================================
@@ -218,181 +281,31 @@ def mark_symbol_cooldown(symbol, now_utc=None):
 
 
 # ==========================================
-# TELEGRAM
+# DIFFUSION TELEGRAM UNIQUEMENT
 # ==========================================
 
 def telegram_is_configured():
     return bool(TELEGRAM_TOKEN and TELEGRAM_CHANNEL_ID)
 
 
-def telegram_owner_is_configured():
-    return bool(TELEGRAM_TOKEN and TELEGRAM_OWNER_ID)
-
-
 def telegram_api_url(method):
     return f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/{method}"
 
 
-def telegram_validate_and_prepare():
-    if not TELEGRAM_TOKEN:
-        logging.warning("Telegram non configuré : TELEGRAM_TOKEN manquant.")
-        return False
-    try:
-        response = requests.get(telegram_api_url("getMe"), timeout=10)
-        if response.status_code != 200 or not response.json().get("ok", False):
-            return False
-        requests.post(
-            telegram_api_url("deleteWebhook"),
-            json={"drop_pending_updates": False},
-            timeout=10
-        )
-        return True
-    except Exception as e:
-        logging.error(f"Erreur préparation Telegram : {e}")
-        return False
-
-
-def send_telegram_message(message, reply_markup=None):
+def send_telegram_message(message):
     if not telegram_is_configured():
-        logging.warning("Telegram non configuré : TELEGRAM_TOKEN ou TELEGRAM_CHANNEL_ID manquant.")
+        logging.warning("Telegram non configuré pour la diffusion : TELEGRAM_TOKEN ou TELEGRAM_CHANNEL_ID manquant.")
         return False
     payload = {"chat_id": TELEGRAM_CHANNEL_ID, "text": str(message)}
-    if reply_markup is not None:
-        payload["reply_markup"] = reply_markup
     try:
         response = requests.post(telegram_api_url("sendMessage"), json=payload, timeout=10)
         if response.status_code != 200 or not response.json().get("ok", False):
-            logging.error(f"Échec envoi Telegram : {response.text}")
+            logging.error(f"Échec diffusion Telegram : {response.text}")
             return False
         return True
     except Exception as e:
-        logging.error(f"Erreur envoi Telegram : {e}")
+        logging.error(f"Erreur diffusion Telegram : {e}")
         return False
-
-
-def send_telegram_owner_message(message, reply_markup=None):
-    if not telegram_owner_is_configured():
-        return False
-    payload = {"chat_id": TELEGRAM_OWNER_ID, "text": str(message)}
-    if reply_markup is not None:
-        payload["reply_markup"] = reply_markup
-    try:
-        response = requests.post(telegram_api_url("sendMessage"), json=payload, timeout=10)
-        return response.status_code == 200 and bool(response.json().get("ok", False))
-    except Exception as e:
-        logging.error(f"Erreur envoi Telegram propriétaire : {e}")
-        return False
-
-
-def is_telegram_owner(chat_id):
-    return telegram_owner_is_configured() and str(chat_id).strip() == str(TELEGRAM_OWNER_ID).strip()
-
-
-def telegram_menu_keyboard():
-    return {
-        "inline_keyboard": [
-            [{"text": "📊 Signaux actifs", "callback_data": "active_signals"}],
-            [{"text": "📈 Paires surveillées", "callback_data": "watched_pairs"}],
-            [{"text": "📊 Statistiques", "callback_data": "stats"}],
-            [{"text": "🤖 État du bot", "callback_data": "bot_status"}],
-            [{"text": "🔄 Actualiser", "callback_data": "refresh"}]
-        ]
-    }
-
-
-def send_telegram_menu():
-    return send_telegram_owner_message(
-        "🤖 *NOVA TRADE MTF*\n\nPipeline : H1 (Tendance) → M15 (Zones) → M5 (Toucher) → M1 (CHoCH + BOS) → Exécution M5.\nChoisissez une action :",
-        reply_markup=telegram_menu_keyboard()
-    )
-
-
-def telegram_answer_callback(callback_query_id):
-    if not TELEGRAM_TOKEN:
-        return False
-    try:
-        response = requests.post(
-            telegram_api_url("answerCallbackQuery"),
-            json={"callback_query_id": callback_query_id},
-            timeout=10
-        )
-        return response.status_code == 200 and bool(response.json().get("ok", False))
-    except Exception:
-        return False
-
-
-def telegram_edit_message(chat_id, message_id, text):
-    if not telegram_owner_is_configured():
-        return False
-    payload = {
-        "chat_id": TELEGRAM_OWNER_ID,
-        "message_id": message_id,
-        "text": str(text),
-        "reply_markup": telegram_menu_keyboard()
-    }
-    try:
-        response = requests.post(telegram_api_url("editMessageText"), json=payload, timeout=10)
-        return response.status_code == 200 and bool(response.json().get("ok", False))
-    except Exception:
-        return False
-
-
-def get_active_signals_message():
-    active_trades = load_json(TRADES_FILE)
-    if not active_trades:
-        return "📊 *SIGNAUX ACTIFS*\n\nAucun signal actif actuellement."
-    lines = ["📊 *SIGNAUX ACTIFS*", ""]
-    for trade in active_trades.values():
-        sym = trade.get("symbol", "INCONNU")
-        lines.append(
-            f"*{sym}* — {trade.get('direction', '')}\n"
-            f"Biais H1 : `{trade.get('h1_trend', '')}` | Zone M15 : `{trade.get('zone_type', '')}`\n"
-            f"Entrée : `{format_price(sym, trade.get('entry_price', 0))}`\n"
-            f"SL : `{format_price(sym, trade.get('current_sl', 0))}`\n"
-            f"TP1 (1.5R) : `{format_price(sym, trade.get('tp1', 0))}`\n"
-            f"TP2 (2x TP1) : `{format_price(sym, trade.get('tp2', 0))}`\n"
-            f"TP3 (Liq. majeure) : `{format_price(sym, trade.get('tp3', 0))}`\n"
-            f"Statut : `{trade.get('status', 'ACTIVE')}`\n"
-        )
-    return "\n".join(lines)
-
-
-def get_watched_pairs_message():
-    pending = load_json(M1_SETUPS_FILE)
-    lines = ["📈 *PAIRES SURVEILLÉES*", ""]
-    for symbol in SYMBOLS:
-        lines.append(f"✅ {symbol}")
-    lines.extend([
-        "",
-        "Tendance : H1 (pas de trade si transition libre / NEUTRAL)",
-        "Zones clés : M15 (Support, Résistance, Order Block, FVG)",
-        "Approche : M5 (attente du toucher sur zone M15)",
-        "Confirmation : M1 (Changement de caractère PUIS Continuation)",
-        "Exécution : M5 | SL sous/sur liquidité M5",
-        "Cibles : TP1 = 1.5R | TP2 = 2x TP1 | TP3 = Liquidité majeure",
-        f"Setups en attente M1 : {len(pending)}"
-    ])
-    return "\n".join(lines)
-
-
-def get_bot_status_message():
-    active_trades = load_json(TRADES_FILE)
-    pending = load_json(M1_SETUPS_FILE)
-    telegram_status = "🟢 Connecté" if telegram_is_configured() else "🔴 Non configuré"
-    lines = [
-        "🤖 *ÉTAT DU BOT*",
-        "",
-        "🟢 Application : opérationnelle",
-        "🟢 BiQuote : configuré",
-        f"📨 Telegram : {telegram_status}",
-        f"📊 Signaux actifs : {len(active_trades)}",
-        f"🔎 Attentes confirmation M1 : {len(pending)}",
-        f"⏱️ Cooldown actif : {SIGNAL_COOLDOWN_MINUTES} min",
-        ""
-    ]
-    for symbol in SYMBOLS:
-        lines.append(f"• {symbol}")
-    return "\n".join(lines)
 
 
 # ==========================================
@@ -591,10 +504,6 @@ def format_statistics_message(stats, title="📊 STATISTIQUES NOVA TRADE MTF"):
     return "\n".join(lines)
 
 
-def get_all_time_statistics_message():
-    return format_statistics_message(get_statistics())
-
-
 def generate_weekly_report():
     now = datetime.now(timezone.utc)
     monday = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -616,73 +525,6 @@ def generate_weekly_report():
     reports[report_key] = {"generated_at": now.isoformat(), "statistics": stats}
     save_json(WEEKLY_REPORTS_FILE, reports)
     return True
-
-
-def handle_telegram_callback(callback_query):
-    try:
-        callback_id = callback_query.get("id")
-        message = callback_query.get("message", {})
-        chat_id = message.get("chat", {}).get("id")
-        message_id = message.get("message_id")
-        data = callback_query.get("data", "")
-
-        if not is_telegram_owner(chat_id):
-            telegram_answer_callback(callback_id)
-            return
-
-        telegram_answer_callback(callback_id)
-        if data == "active_signals":
-            text = get_active_signals_message()
-        elif data == "watched_pairs":
-            text = get_watched_pairs_message()
-        elif data == "stats":
-            text = get_all_time_statistics_message()
-        elif data == "bot_status":
-            text = get_bot_status_message()
-        elif data == "refresh":
-            text = get_bot_status_message() + "\n\n" + get_active_signals_message()
-        else:
-            return
-
-        if message_id is not None:
-            telegram_edit_message(chat_id, message_id, text)
-    except Exception as e:
-        logging.exception(f"Erreur traitement bouton Telegram : {e}")
-
-
-def telegram_polling_loop():
-    if not telegram_owner_is_configured() or not telegram_validate_and_prepare():
-        return
-    offset = None
-    while True:
-        try:
-            params = {"timeout": 20}
-            if offset is not None:
-                params["offset"] = offset
-            response = requests.get(telegram_api_url("getUpdates"), params=params, timeout=30)
-            if response.status_code != 200 or not response.json().get("ok", False):
-                time.sleep(5)
-                continue
-            for update in response.json().get("result", []):
-                if update.get("update_id") is not None:
-                    offset = update["update_id"] + 1
-                if "callback_query" in update:
-                    handle_telegram_callback(update["callback_query"])
-                    continue
-                message = update.get("message")
-                if not message:
-                    continue
-                chat_id = message.get("chat", {}).get("id")
-                text = message.get("text", "")
-                if not is_telegram_owner(chat_id):
-                    continue
-                if text in ["/start", "/menu"]:
-                    send_telegram_menu()
-                elif text == "/stats":
-                    send_telegram_owner_message(get_all_time_statistics_message(), reply_markup=telegram_menu_keyboard())
-        except Exception as e:
-            logging.exception(f"Erreur boucle Telegram : {e}")
-            time.sleep(5)
 
 
 # ==========================================
@@ -793,7 +635,7 @@ def check_economic_news_alerts(now_utc=None):
                 f"📌 {ev['title']} ({ev['currency']}) — {ev['impact']}\n"
                 f"🕒 {ev['scheduled_at'].strftime('%Y-%m-%d %H:%M UTC')}"
             )
-            if send_telegram_message(msg) or send_telegram_owner_message(msg):
+            if send_telegram_message(msg):
                 sent_alerts[alert_key] = {"title": ev["title"], "sent_at": now_utc.isoformat()}
                 updated = True
 
@@ -835,14 +677,10 @@ def get_trading_session(now_utc=None):
 
 
 # ==========================================
-# ÉTAPE 1 (H1) : TENDANCE PRINCIPALE
+# STRATÉGIE MTF : H1 -> M15 -> M5 -> M1 -> M5
 # ==========================================
 
 def detect_h1_trend(df_h1):
-    """
-    Retourne 'BULLISH', 'BEARISH', ou 'NEUTRAL' (transition libre -> pas de validation).
-    Exige une structure de sommets/creux cohérente + alignement EMA20/EMA50.
-    """
     if df_h1 is None or len(df_h1) < 55:
         return "NEUTRAL"
 
@@ -855,7 +693,6 @@ def detect_h1_trend(df_h1):
     e20 = float(ema20.iloc[-2])
     e50 = float(ema50.iloc[-2])
 
-    # Structure récente sur bougies clôturées
     win = df_h1.iloc[-18:-1]
     mid = len(win) // 2
     h1_part = float(win["high"].iloc[:mid].max())
@@ -876,15 +713,7 @@ def detect_h1_trend(df_h1):
     return "NEUTRAL"
 
 
-# ==========================================
-# ÉTAPE 2 (M15) : ZONES CLÉS (S, R, OB, FVG)
-# ==========================================
-
 def extract_m15_key_zones(symbol, df_m15, h1_trend):
-    """
-    Détecte en M15 les zones clés (Support, Résistance, Order Block, FVG)
-    alignées avec la tendance H1 et déjà activées/traversées.
-    """
     zones = []
     if df_m15 is None or len(df_m15) < 40 or h1_trend not in ("BULLISH", "BEARISH"):
         return zones
@@ -903,15 +732,12 @@ def extract_m15_key_zones(symbol, df_m15, h1_trend):
     hist = df_m15.iloc[:-2]
     current_price = float(df_m15["close"].iloc[-2])
 
-    # 1. Supports & Résistances M15
     for i in range(3, len(hist) - 3):
         if h1_trend == "BULLISH":
-            # Résistance cassée devenue support (R -> S) ou support swing
             h_val = float(hist["high"].iloc[i])
             if h_val >= float(hist["high"].iloc[i - 3:i + 4].max()):
                 after = hist.iloc[i + 1:]
-                broke_up = not after.empty and float(after["close"].max()) > (h_val + tol * 0.25)
-                if broke_up:
+                if not after.empty and float(after["close"].max()) > (h_val + tol * 0.25):
                     zones.append({
                         "zone_id": f"M15_SR_BUY_{i}",
                         "direction": "BUY",
@@ -923,12 +749,10 @@ def extract_m15_key_zones(symbol, df_m15, h1_trend):
                     })
                     break
         else:
-            # Support cassé devenu résistance (S -> R)
             l_val = float(hist["low"].iloc[i])
             if l_val <= float(hist["low"].iloc[i - 3:i + 4].min()):
                 after = hist.iloc[i + 1:]
-                broke_down = not after.empty and float(after["close"].min()) < (l_val - tol * 0.25)
-                if broke_down:
+                if not after.empty and float(after["close"].min()) < (l_val - tol * 0.25):
                     zones.append({
                         "zone_id": f"M15_SR_SELL_{i}",
                         "direction": "SELL",
@@ -940,7 +764,6 @@ def extract_m15_key_zones(symbol, df_m15, h1_trend):
                     })
                     break
 
-    # 2. Order Blocks M15
     for i in range(max(1, len(hist) - 35), len(hist) - 2):
         o_i = float(hist["open"].iloc[i])
         c_i = float(hist["close"].iloc[i])
@@ -976,7 +799,6 @@ def extract_m15_key_zones(symbol, df_m15, h1_trend):
             })
             break
 
-    # 3. Fair Value Gaps (FVG) M15
     for i in range(1, len(hist) - 2):
         h_prev = float(hist["high"].iloc[i - 1])
         l_prev = float(hist["low"].iloc[i - 1])
@@ -1013,23 +835,14 @@ def extract_m15_key_zones(symbol, df_m15, h1_trend):
     return zones
 
 
-# ==========================================
-# ÉTAPE 3 (M5) : TOUCHER ZONE M15 & LIQUIDITÉ
-# ==========================================
-
 def m5_touches_zone(df_m5, zone):
     if df_m5 is None or len(df_m5) < 3:
         return False
     candle = df_m5.iloc[-2]
-    c_low = float(candle["low"])
-    c_high = float(candle["high"])
-    z_low = float(zone["low"])
-    z_high = float(zone["high"])
-    return (c_low <= z_high) and (c_high >= z_low)
+    return (float(candle["low"]) <= float(zone["high"])) and (float(candle["high"]) >= float(zone["low"]))
 
 
 def extract_m5_liquidity_levels(symbol, df_m5, atr):
-    """Extrait les creux (SSL) et sommets (BSL) de liquidité M5."""
     pools = []
     if df_m5 is None or len(df_m5) < 15:
         return pools
@@ -1048,12 +861,6 @@ def extract_m5_liquidity_levels(symbol, df_m5, atr):
 
 
 def compute_sl_and_liquidity_targets(symbol, df_m5, direction, entry_price, atr):
-    """
-    - SL placé sous la liquidité (SSL) en BUY ou au-dessus de la liquidité (BSL) en SELL, en M5.
-    - TP1 = 1.5R (calé sur la liquidité proche correspondante).
-    - TP2 = double du TP1 (3R, calé sur la liquidité intermédiaire).
-    - TP3 = sommet/creux de liquidité majeur le plus haut (BUY) ou le plus bas (SELL).
-    """
     buf = get_sl_buffer(symbol, atr)
     pools = extract_m5_liquidity_levels(symbol, df_m5, atr)
     recent_low = float(df_m5["low"].iloc[-12:-1].min())
@@ -1070,7 +877,7 @@ def compute_sl_and_liquidity_targets(symbol, df_m5, direction, entry_price, atr)
             return None
 
         tp1_target_r = entry_price + (1.5 * r_dist)
-        tp2_target_r = entry_price + (3.0 * r_dist)  # Double de 1.5R
+        tp2_target_r = entry_price + (3.0 * r_dist)
 
         bsl_above = sorted([p["level"] for p in pools if p["side"] == "BSL" and p["level"] > entry_price])
         near_bsl = [lvl for lvl in bsl_above if lvl >= (entry_price + 1.1 * r_dist)]
@@ -1082,57 +889,34 @@ def compute_sl_and_liquidity_targets(symbol, df_m5, direction, entry_price, atr)
         major_bsl = [lvl for lvl in bsl_above if lvl > tp2]
         tp3 = max(major_bsl) if major_bsl else max(recent_high, tp2 + 1.5 * r_dist)
 
-        return {
-            "sl": sl,
-            "tp1": tp1,
-            "tp2": tp2,
-            "tp3": tp3,
-            "r_distance": r_dist
-        }
+        return {"sl": sl, "tp1": tp1, "tp2": tp2, "tp3": tp3, "r_distance": r_dist}
 
-    else:
-        bsl_above = sorted([p["level"] for p in pools if p["side"] == "BSL" and p["level"] > entry_price])
-        liq_sl_anchor = bsl_above[0] if bsl_above else recent_high
-        sl = max(liq_sl_anchor, recent_high) + buf
-        if sl <= entry_price:
-            sl = entry_price + max(atr * 1.2, buf)
-        r_dist = sl - entry_price
-        if r_dist <= 0:
-            return None
+    bsl_above = sorted([p["level"] for p in pools if p["side"] == "BSL" and p["level"] > entry_price])
+    liq_sl_anchor = bsl_above[0] if bsl_above else recent_high
+    sl = max(liq_sl_anchor, recent_high) + buf
+    if sl <= entry_price:
+        sl = entry_price + max(atr * 1.2, buf)
+    r_dist = sl - entry_price
+    if r_dist <= 0:
+        return None
 
-        tp1_target_r = entry_price - (1.5 * r_dist)
-        tp2_target_r = entry_price - (3.0 * r_dist)  # Double de 1.5R
+    tp1_target_r = entry_price - (1.5 * r_dist)
+    tp2_target_r = entry_price - (3.0 * r_dist)
 
-        ssl_below = sorted([p["level"] for p in pools if p["side"] == "SSL" and p["level"] < entry_price], reverse=True)
-        near_ssl = [lvl for lvl in ssl_below if lvl <= (entry_price - 1.1 * r_dist)]
-        tp1 = near_ssl[0] if near_ssl else tp1_target_r
+    ssl_below = sorted([p["level"] for p in pools if p["side"] == "SSL" and p["level"] < entry_price], reverse=True)
+    near_ssl = [lvl for lvl in ssl_below if lvl <= (entry_price - 1.1 * r_dist)]
+    tp1 = near_ssl[0] if near_ssl else tp1_target_r
 
-        mid_ssl = [lvl for lvl in ssl_below if lvl <= (entry_price - 2.2 * r_dist)]
-        tp2 = mid_ssl[0] if mid_ssl else min(tp2_target_r, tp1 - 1.5 * r_dist)
+    mid_ssl = [lvl for lvl in ssl_below if lvl <= (entry_price - 2.2 * r_dist)]
+    tp2 = mid_ssl[0] if mid_ssl else min(tp2_target_r, tp1 - 1.5 * r_dist)
 
-        major_ssl = [lvl for lvl in ssl_below if lvl < tp2]
-        tp3 = min(major_ssl) if major_ssl else min(recent_low, tp2 - 1.5 * r_dist)
+    major_ssl = [lvl for lvl in ssl_below if lvl < tp2]
+    tp3 = min(major_ssl) if major_ssl else min(recent_low, tp2 - 1.5 * r_dist)
 
-        return {
-            "sl": sl,
-            "tp1": tp1,
-            "tp2": tp2,
-            "tp3": tp3,
-            "r_distance": r_dist
-        }
+    return {"sl": sl, "tp1": tp1, "tp2": tp2, "tp3": tp3, "r_distance": r_dist}
 
-
-# ==========================================
-# ÉTAPE 4 (M1) : CHoCH PUIS CONTINUATION
-# ==========================================
 
 def evaluate_m1_choch_then_continuation(df_m1, direction, stage="CHOCH", choch_price=None):
-    """
-    Exige strictement :
-      1) CHOCH en M1 : cassure d'un swing mineur opposé au repli.
-      2) CONTINUATION en M1 : repli contrôlé puis nouvelle cassure de structure dans le sens du trade.
-    Retourne (next_stage, reference_level).
-    """
     if df_m1 is None or len(df_m1) < 12:
         return stage, choch_price
 
@@ -1150,11 +934,9 @@ def evaluate_m1_choch_then_continuation(df_m1, direction, stage="CHOCH", choch_p
 
     if direction == "BUY":
         if stage == "CHOCH":
-            # Cassure d'un plus haut mineur M1 après repli
             if c_close > swing_high and c_close > float(closed["open"]):
                 return "CONTINUATION", swing_high
         elif stage == "CONTINUATION":
-            # Nouveau plus haut au-delà du niveau de CHoCH sans casser trop bas
             recent_low_m1 = float(df_m1["low"].iloc[-5:-1].min())
             break_lvl = max(swing_high, float(choch_price or swing_high))
             if c_close > break_lvl and recent_low_m1 >= (break_lvl - abs(break_lvl - recent_low_m1) * 1.5) and c_low < c_high:
@@ -1162,7 +944,6 @@ def evaluate_m1_choch_then_continuation(df_m1, direction, stage="CHOCH", choch_p
 
     elif direction == "SELL":
         if stage == "CHOCH":
-            # Cassure d'un plus bas mineur M1 après rebond
             if c_close < swing_low and c_close < float(closed["open"]):
                 return "CONTINUATION", swing_low
         elif stage == "CONTINUATION":
@@ -1172,10 +953,6 @@ def evaluate_m1_choch_then_continuation(df_m1, direction, stage="CHOCH", choch_p
 
     return stage, choch_price
 
-
-# ==========================================
-# ÉMISSION DES SIGNAUX & PIPELINE MTF
-# ==========================================
 
 def emit_mtf_signal(symbol, setup, entry_price, targets, h1_trend, session, now_utc):
     active_trades = load_json(TRADES_FILE)
@@ -1238,8 +1015,7 @@ def emit_mtf_signal(symbol, setup, entry_price, targets, h1_trend, session, now_
         f"📏 TP3 : {format_pips(calculate_pips(symbol, direction, entry_price, tp3))}"
     )
 
-    if not send_telegram_message(message):
-        logging.error(f"Échec envoi Telegram signal {signal_id}")
+    send_telegram_message(message)
     return True
 
 
@@ -1252,19 +1028,16 @@ def run_mtf_pipeline_for_symbol(symbol):
     if news_state["in_blackout"]:
         return
 
-    # 1. H1 : Tendance principale
     df_h1 = fetch_biquote_ohlcv(symbol, timeframe=TREND_TIMEFRAME, count=100)
     h1_trend = detect_h1_trend(df_h1)
     if h1_trend == "NEUTRAL":
         return
 
-    # 2. M15 : Repérage des zones clés alignées avec H1
     df_m15 = fetch_biquote_ohlcv(symbol, timeframe=ZONE_TIMEFRAME, count=120)
     zones_m15 = extract_m15_key_zones(symbol, df_m15, h1_trend)
     if not zones_m15:
         return
 
-    # 3. M5 : Attente du toucher sur une zone M15
     df_m5 = fetch_biquote_ohlcv(symbol, timeframe=EXECUTION_TIMEFRAME, count=140)
     if df_m5.empty or len(df_m5) < 30:
         return
@@ -1279,7 +1052,6 @@ def run_mtf_pipeline_for_symbol(symbol):
         return
 
     pending_m1 = load_json(M1_SETUPS_FILE)
-    # Nettoyage des attentes M1 expirées
     cleaned_pending = {}
     for k, item in pending_m1.items():
         created_dt = parse_utc_datetime(item.get("created_at"))
@@ -1305,11 +1077,9 @@ def run_mtf_pipeline_for_symbol(symbol):
                     "choch_price": None,
                     "created_at": now_utc.isoformat()
                 }
-                logging.info(f"[{symbol}] Toucher M5 sur {zone['zone_type']} ({h1_trend}) -> Passage en M1 (CHoCH puis Continuation).")
 
     save_json(M1_SETUPS_FILE, pending_m1)
 
-    # 4. M1 : Confirmation CHoCH puis Continuation de tendance
     for watch_key in list(pending_m1.keys()):
         item = pending_m1.get(watch_key)
         if not item or item.get("symbol") != symbol:
@@ -1331,10 +1101,8 @@ def run_mtf_pipeline_for_symbol(symbol):
             item["choch_price"] = ref_price
             pending_m1[watch_key] = item
             save_json(M1_SETUPS_FILE, pending_m1)
-            logging.info(f"[{symbol}] M1 CHoCH validé -> Attente continuation de tendance en M1.")
 
         elif new_stage == "CONFIRMED":
-            # 5. Exécution en M5 avec SL et TP calibrés sur la liquidité
             entry_price = float(df_m5["close"].iloc[-2])
             targets = compute_sl_and_liquidity_targets(symbol, df_m5, item["direction"], entry_price, atr_m5)
             if targets is not None:
@@ -1352,10 +1120,6 @@ def run_mtf_pipeline_for_symbol(symbol):
                     pending_m1.pop(watch_key, None)
                     save_json(M1_SETUPS_FILE, pending_m1)
 
-
-# ==========================================
-# SUIVI DES TRADES ACTIFS (SL / TP1-TP3)
-# ==========================================
 
 def track_active_trades():
     logging.info("Thread de suivi des trades actifs démarré.")
@@ -1488,10 +1252,6 @@ def track_active_trades():
         time.sleep(10)
 
 
-# ==========================================
-# PLANIFICATEUR M1 / M5
-# ==========================================
-
 def main_scheduler():
     logging.info("Scheduler MTF (H1 -> M15 -> M5 -> M1 -> M5) démarré.")
     last_tick_key = None
@@ -1516,10 +1276,234 @@ def main_scheduler():
 
 
 # ==========================================
-# FLASK
+# ROUTES WEB : INSCRIPTION, CONNEXION & ESPACE MEMBRE
 # ==========================================
 
-app = Flask(__name__)
+@app.route("/", methods=["GET"])
+def index():
+    if get_current_user():
+        return redirect(url_for("dashboard"))
+    ref_param = (request.args.get("ref") or "").strip().upper()
+    return render_template("index.html", telegram_group_link=TELEGRAM_GROUP_LINK, ref_prefill=ref_param)
+
+
+@app.route("/auth/register", methods=["POST"])
+def register():
+    email = (request.form.get("email") or "").strip().lower()
+    phone = normalize_phone(request.form.get("phone") or "")
+    pin = (request.form.get("pin") or "").strip()
+    referral_input = (request.form.get("referral_code") or "").strip().upper()
+
+    if not email or "@" not in email:
+        return render_template(
+            "index.html",
+            error="Veuillez renseigner une adresse Gmail valide.",
+            telegram_group_link=TELEGRAM_GROUP_LINK,
+            ref_prefill=referral_input,
+            active_tab="register"
+        )
+
+    if len(re.sub(r"\D", "", phone)) < 7:
+        return render_template(
+            "index.html",
+            error="Veuillez renseigner un numéro de téléphone valide.",
+            telegram_group_link=TELEGRAM_GROUP_LINK,
+            ref_prefill=referral_input,
+            active_tab="register"
+        )
+
+    if not is_valid_pin4(pin):
+        return render_template(
+            "index.html",
+            error="Le code doit contenir exactement 4 chiffres (ex: 1234).",
+            telegram_group_link=TELEGRAM_GROUP_LINK,
+            ref_prefill=referral_input,
+            active_tab="register"
+        )
+
+    if User.query.filter_by(email=email).first():
+        return render_template(
+            "index.html",
+            error="Ce Gmail est déjà inscrit. Connectez-vous directement.",
+            telegram_group_link=TELEGRAM_GROUP_LINK,
+            ref_prefill=referral_input,
+            active_tab="login"
+        )
+
+    if User.query.filter_by(phone=phone).first():
+        return render_template(
+            "index.html",
+            error="Ce numéro de téléphone est déjà associé à un compte.",
+            telegram_group_link=TELEGRAM_GROUP_LINK,
+            ref_prefill=referral_input,
+            active_tab="login"
+        )
+
+    valid_referrer = None
+    if referral_input:
+        referrer_user = User.query.filter_by(referral_code=referral_input).first()
+        if referrer_user:
+            valid_referrer = referrer_user.referral_code
+
+    new_user = User(
+        email=email,
+        phone=phone,
+        pin_hash=generate_password_hash(pin),
+        referral_code=generate_unique_referral_code(),
+        referred_by=valid_referrer
+    )
+    db.session.add(new_user)
+    db.session.commit()
+
+    session.clear()
+    session["user_id"] = new_user.id
+    session["just_registered"] = True
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/auth/login", methods=["POST"])
+def login():
+    identifier = (request.form.get("identifier") or "").strip()
+    pin = (request.form.get("pin") or "").strip()
+
+    if not identifier or not is_valid_pin4(pin):
+        return render_template(
+            "index.html",
+            error="Renseignez votre Gmail ou numéro de téléphone et votre code à 4 chiffres.",
+            telegram_group_link=TELEGRAM_GROUP_LINK,
+            ref_prefill="",
+            active_tab="login"
+        )
+
+    if "@" in identifier:
+        user = User.query.filter_by(email=identifier.lower()).first()
+    else:
+        user = User.query.filter_by(phone=normalize_phone(identifier)).first()
+
+    if not user or not check_password_hash(user.pin_hash, pin):
+        return render_template(
+            "index.html",
+            error="Identifiants ou code à 4 chiffres incorrects.",
+            telegram_group_link=TELEGRAM_GROUP_LINK,
+            ref_prefill="",
+            active_tab="login"
+        )
+
+    session.clear()
+    session["user_id"] = user.id
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/auth/logout", methods=["POST"])
+def logout():
+    session.clear()
+    return redirect(url_for("index"))
+
+
+@app.route("/dashboard", methods=["GET"])
+def dashboard():
+    user = get_current_user()
+    if not user:
+        return redirect(url_for("index"))
+
+    just_registered = bool(session.pop("just_registered", False))
+    referrals_count = User.query.filter_by(referred_by=user.referral_code).count()
+    return render_template(
+        "dashboard.html",
+        user=user,
+        referrals_count=referrals_count,
+        just_registered=just_registered,
+        telegram_group_link=TELEGRAM_GROUP_LINK
+    )
+
+
+@app.route("/api/signals-feed", methods=["GET"])
+def api_signals_feed():
+    if not get_current_user():
+        return jsonify({"error": "Non authentifié"}), 401
+
+    active_trades = load_json(TRADES_FILE)
+    history = load_json(TRADE_HISTORY_FILE)
+    stats = get_statistics()
+    now_utc = datetime.now(timezone.utc)
+
+    live_active = []
+    for t_id, tr in active_trades.items():
+        symbol = str(tr.get("symbol", "")).upper()
+        live_price = fetch_biquote_live_price(symbol)
+        entry = float(tr.get("entry_price", 0))
+        direction = tr.get("direction", "BUY")
+        floating_pips = (
+            calculate_pips(symbol, direction, entry, live_price)
+            if live_price is not None
+            else 0.0
+        )
+        live_active.append({
+            "signal_id": t_id,
+            "symbol": symbol,
+            "direction": direction,
+            "h1_trend": tr.get("h1_trend", ""),
+            "zone_type": tr.get("zone_type", ""),
+            "session": tr.get("session", ""),
+            "entry_price": format_price(symbol, entry),
+            "live_price": format_price(symbol, live_price) if live_price is not None else "—",
+            "sl": format_price(symbol, tr.get("current_sl", 0)),
+            "tp1": format_price(symbol, tr.get("tp1", 0)),
+            "tp2": format_price(symbol, tr.get("tp2", 0)),
+            "tp3": format_price(symbol, tr.get("tp3", 0)),
+            "floating_pips": f"{floating_pips:+.2f}",
+            "status": tr.get("status", "ACTIVE"),
+            "sent_at": tr.get("sent_at", "")
+        })
+
+    all_signals = sorted(
+        history.values(),
+        key=lambda item: item.get("created_at", ""),
+        reverse=True
+    )[:30]
+
+    formatted_history = []
+    for item in all_signals:
+        sym = str(item.get("symbol", "")).upper()
+        formatted_history.append({
+            "signal_id": item.get("trade_id"),
+            "symbol": sym,
+            "direction": item.get("direction"),
+            "zone_type": item.get("zone_type") or "—",
+            "entry_price": format_price(sym, item.get("entry_price", 0)),
+            "sl": format_price(sym, item.get("initial_sl", 0)),
+            "tp1": format_price(sym, item.get("tp1", 0)),
+            "tp2": format_price(sym, item.get("tp2", 0)),
+            "tp3": format_price(sym, item.get("tp3", 0)),
+            "status": item.get("status"),
+            "result": item.get("result") or item.get("status"),
+            "pips_result": item.get("pips_result"),
+            "created_at": item.get("created_at")
+        })
+
+    return jsonify({
+        "symbols": SYMBOLS,
+        "pipeline": "H1 → M15 → M5 → M1(CHoCH + Continuation) → M5",
+        "active_signals": live_active,
+        "signals_history": formatted_history,
+        "statistics": stats,
+        "updated_at": now_utc.strftime("%Y-%m-%d %H:%M:%S UTC")
+    })
+
+
+@app.route("/health", methods=["GET"])
+def health_check():
+    return {
+        "status": "healthy",
+        "provider": "biquote",
+        "symbols": SYMBOLS,
+        "telegram_diffusion_configured": telegram_is_configured(),
+        "timestamp": datetime.now(timezone.utc).isoformat()
+    }, 200
+
+
+with app.app_context():
+    db.create_all()
 
 
 def start_trading_threads():
@@ -1530,20 +1514,6 @@ def start_trading_threads():
         _threads_started = True
         threading.Thread(target=track_active_trades, name="trade-tracker", daemon=True).start()
         threading.Thread(target=main_scheduler, name="mtf-scheduler", daemon=True).start()
-        threading.Thread(target=telegram_polling_loop, name="telegram-controller", daemon=True).start()
-
-
-@app.route("/")
-@app.route("/health")
-def health_check():
-    return {
-        "status": "healthy",
-        "provider": "biquote",
-        "pipeline": "H1 -> M15 -> M5 -> M1(CHoCH+Continuation) -> M5",
-        "symbols": SYMBOLS,
-        "telegram_configured": telegram_is_configured(),
-        "timestamp": datetime.now(timezone.utc).isoformat()
-    }, 200
 
 
 start_trading_threads()
