@@ -1,26 +1,14 @@
 import os
-import re
 import time
 import json
-import secrets
 import logging
 import threading
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 import requests
-from flask import (
-    Flask,
-    jsonify,
-    redirect,
-    render_template,
-    request,
-    session,
-    url_for,
-)
-from flask_sqlalchemy import SQLAlchemy
-from werkzeug.security import check_password_hash, generate_password_hash
+from flask import Flask
 
 # ==========================================
 # CONFIGURATION ET LOGS
@@ -31,21 +19,93 @@ logging.basicConfig(
     format="%(asctime)s - %(levelname)s - %(message)s"
 )
 
-TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
-TELEGRAM_CHANNEL_ID = os.environ.get("TELEGRAM_CHANNEL_ID", "").strip()
-TELEGRAM_GROUP_LINK = os.environ.get("TELEGRAM_GROUP_LINK", "").strip()
+# Nettoyage des variables Telegram
+TELEGRAM_TOKEN = os.environ.get(
+    "TELEGRAM_TOKEN",
+    ""
+).strip()
 
-_raw_symbols = os.environ.get("WATCHED_SYMBOLS", "BTCUSD,XAUUSD").strip()
-SYMBOLS = [s.strip().upper() for s in _raw_symbols.split(",") if s.strip()] or ["BTCUSD", "XAUUSD"]
+TELEGRAM_CHANNEL_ID = os.environ.get(
+    "TELEGRAM_CHANNEL_ID",
+    ""
+).strip()
 
-TREND_TIMEFRAME = "1h"
-ZONE_TIMEFRAME = "15m"
-EXECUTION_TIMEFRAME = "5m"
-CONFIRMATION_TIMEFRAME = "1m"
+TELEGRAM_OWNER_ID = os.environ.get(
+    "TELEGRAM_OWNER_ID",
+    "5459538739"
+).strip()
 
-SIGNAL_COOLDOWN_MINUTES = int(os.environ.get("SIGNAL_COOLDOWN_MINUTES", "45"))
-M1_WATCH_TIMEOUT_MINUTES = int(os.environ.get("M1_WATCH_TIMEOUT_MINUTES", "35"))
+# Les 4 actifs surveillés
+SYMBOLS = [
+    "BTCUSD",
+    "XAUUSD",
+    "EURUSD",
+    "GBPUSD"
+]
 
+# Paramètres stratégie Liquidité + Elliott + Fibonacci
+ELLIOTT_STRUCTURE_TF = os.environ.get("ELLIOTT_STRUCTURE_TF", "1h").strip()
+ELLIOTT_TRIGGER_TF = os.environ.get("ELLIOTT_TRIGGER_TF", "15m").strip()
+ZIGZAG_DEPTH = int(os.environ.get("ZIGZAG_DEPTH", "12"))
+ZIGZAG_DEVIATION_PCT = float(os.environ.get("ZIGZAG_DEVIATION_PCT", "0.35"))
+ZIGZAG_ATR_MULT = float(os.environ.get("ZIGZAG_ATR_MULT", "1.5"))
+FIB_TOLERANCE = float(os.environ.get("FIB_TOLERANCE", "0.025"))
+SWEEP_LOOKBACK_CANDLES = int(os.environ.get("SWEEP_LOOKBACK_CANDLES", "4"))
+MAX_TP1_PROGRESS_RATIO = float(os.environ.get("MAX_TP1_PROGRESS_RATIO", "0.30"))
+USE_KILLZONE_12_17_UTC = os.environ.get("USE_KILLZONE_12_17_UTC", "false").strip().lower() == "true"
+ENFORCE_SESSION_WINDOWS = os.environ.get("ENFORCE_SESSION_WINDOWS", "false").strip().lower() == "true"
+
+# Profils spécifiques par actif (Fibonacci + Sessions GMT)
+SYMBOL_PROFILES = {
+    "EURUSD": {
+        "w2_retracements": (0.50, 0.618),
+        "w4_retracements": (0.236, 0.382),
+        "w3_tp1": 1.618,
+        "w3_tp2": 2.00,
+        "w3_tp3": 2.618,
+        "fib_tol": 0.025,
+        "sessions_gmt": [(8, 12), (13, 17)],
+    },
+    "GBPUSD": {
+        "w2_retracements": (0.618, 0.786),
+        "w4_retracements": (0.382,),
+        "w3_tp1": 1.618,
+        "w3_tp2": 2.00,
+        "w3_tp3": 2.618,
+        "fib_tol": 0.030,
+        "sessions_gmt": [(8, 12), (13, 17)],
+    },
+    "XAUUSD": {
+        "w2_retracements": (0.618, 0.786),
+        "w4_retracements": (0.236, 0.382),
+        "w3_tp1": 1.618,
+        "w3_tp2": 2.618,
+        "w3_tp3": 3.618,
+        "fib_tol": 0.030,
+        "sessions_gmt": [(8, 12), (13, 17)],
+    },
+    "BTCUSD": {
+        "w2_retracements": (0.382, 0.50, 0.786),
+        "w4_retracements": (0.236, 0.382),
+        "w3_tp1": 2.00,
+        "w3_tp2": 2.618,
+        "w3_tp3": 3.618,
+        "fib_tol": 0.030,
+        "sessions_gmt": [(13, 18)],
+    },
+}
+
+DEFAULT_SYMBOL_PROFILE = {
+    "w2_retracements": (0.50, 0.618, 0.786),
+    "w4_retracements": (0.236, 0.382),
+    "w3_tp1": 1.618,
+    "w3_tp2": 2.618,
+    "w3_tp3": 3.618,
+    "fib_tol": FIB_TOLERANCE,
+    "sessions_gmt": [],
+}
+
+# Répertoire de persistance et fichiers locaux
 DATA_DIR = os.environ.get("DATA_DIR", ".").strip() or "."
 os.makedirs(DATA_DIR, exist_ok=True)
 
@@ -58,78 +118,22 @@ TRADES_FILE = data_path("active_trades.json")
 SIGNALS_FILE = data_path("processed_signals.json")
 TRADE_HISTORY_FILE = data_path("trade_history.json")
 WEEKLY_REPORTS_FILE = data_path("weekly_reports.json")
-NEWS_ALERTS_FILE = data_path("sent_news_alerts.json")
-COOLDOWN_FILE = data_path("symbol_cooldowns.json")
-M1_SETUPS_FILE = data_path("pending_m1_confirmations.json")
-DB_FILE = data_path("nova_trade_users.db")
 
-ECONOMIC_CALENDAR_URL = os.environ.get("ECONOMIC_CALENDAR_URL", "").strip()
-ECONOMIC_EVENTS_JSON = os.environ.get("ECONOMIC_EVENTS_JSON", "").strip()
-NEWS_ALERT_LEAD_MINUTES = int(os.environ.get("NEWS_ALERT_LEAD_MINUTES", "30"))
-NEWS_BLACKOUT_BEFORE_MIN = int(os.environ.get("NEWS_BLACKOUT_BEFORE_MIN", "5"))
-NEWS_BLACKOUT_AFTER_MIN = int(os.environ.get("NEWS_BLACKOUT_AFTER_MIN", "10"))
-POST_NEWS_WINDOW_MINUTES = int(os.environ.get("POST_NEWS_WINDOW_MINUTES", "90"))
+# Opportunités structurelles en attente de traitement
+OPPORTUNITIES_FILE = data_path("pending_opportunities.json")
+OPPORTUNITY_TTL_MINUTES = int(os.environ.get("OPPORTUNITY_TTL_MINUTES", "90"))
 
+# API BiQuote
 BIQUOTE_BASE_URL = "https://biquote.io/api"
+
+# ==========================================
+# ÉTAT DES THREADS ET VERROUS
+# ==========================================
 
 _threads_started = False
 _threads_lock = threading.Lock()
 _json_lock = threading.Lock()
 
-
-# ==========================================
-# APPLICATION FLASK & BASE UTILISATEURS
-# ==========================================
-
-app = Flask(__name__)
-app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
-app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get("DATABASE_URL") or f"sqlite:///{DB_FILE}"
-app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-
-db = SQLAlchemy(app)
-
-
-class User(db.Model):
-    __tablename__ = "users"
-
-    id = db.Column(db.Integer, primary_key=True)
-    email = db.Column(db.String(180), unique=True, nullable=False, index=True)
-    phone = db.Column(db.String(40), unique=True, nullable=False, index=True)
-    pin_hash = db.Column(db.String(255), nullable=False)
-    referral_code = db.Column(db.String(20), unique=True, nullable=False, index=True)
-    referred_by = db.Column(db.String(20), nullable=True, index=True)
-    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
-
-
-def normalize_phone(raw_phone: str) -> str:
-    digits = re.sub(r"[^\d+]", "", str(raw_phone or "").strip())
-    if digits.startswith("00"):
-        digits = "+" + digits[2:]
-    return digits
-
-
-def is_valid_pin4(pin: str) -> bool:
-    return bool(re.fullmatch(r"\d{4}", str(pin or "").strip()))
-
-
-def generate_unique_referral_code() -> str:
-    for _ in range(20):
-        code = "NT" + secrets.token_hex(3).upper()
-        if not User.query.filter_by(referral_code=code).first():
-            return code
-    return "NT" + secrets.token_hex(5).upper()
-
-
-def get_current_user():
-    user_id = session.get("user_id")
-    if not user_id:
-        return None
-    return db.session.get(User, user_id)
-
-
-# ==========================================
-# UTILITAIRES PRIX, TOLÉRANCES & PERSISTANCE
-# ==========================================
 
 def format_price(symbol, value):
     try:
@@ -138,6 +142,310 @@ def format_price(symbol, value):
         return str(value)
     digits = 2 if str(symbol or "").upper() in ("BTCUSD", "XAUUSD") else 5
     return f"{num:.{digits}f}"
+
+
+def get_symbol_profile(symbol):
+    return SYMBOL_PROFILES.get(str(symbol or "").upper(), DEFAULT_SYMBOL_PROFILE)
+
+
+# ==========================================
+# TELEGRAM — DIAGNOSTIC CONFIGURATION
+# ==========================================
+
+def telegram_configuration_diagnostic():
+    """
+    Diagnostic sécurisé de la configuration Telegram.
+    """
+    token_present = bool(TELEGRAM_TOKEN)
+    channel_id_present = bool(TELEGRAM_CHANNEL_ID)
+    token_length = len(TELEGRAM_TOKEN)
+    token_has_colon = (TELEGRAM_TOKEN.count(":") == 1)
+    token_has_whitespace = any(character.isspace() for character in TELEGRAM_TOKEN)
+    token_has_bot_prefix = TELEGRAM_TOKEN.lower().startswith("bot")
+
+    token_structure_ok = (
+        token_present
+        and token_has_colon
+        and not token_has_whitespace
+        and not token_has_bot_prefix
+    )
+
+    channel_id_numeric = False
+    if channel_id_present:
+        try:
+            int(TELEGRAM_CHANNEL_ID)
+            channel_id_numeric = True
+        except (ValueError, TypeError):
+            channel_id_numeric = False
+
+    logging.info("========== DIAGNOSTIC TELEGRAM ==========")
+    logging.info(f"TELEGRAM_TOKEN présent : {'OUI' if token_present else 'NON'}")
+    logging.info(f"TELEGRAM_TOKEN longueur : {token_length}")
+    logging.info(f"TELEGRAM_TOKEN contient ':' : {'OUI' if token_has_colon else 'NON'}")
+    logging.info(f"TELEGRAM_TOKEN contient des espaces : {'OUI' if token_has_whitespace else 'NON'}")
+    logging.info(f"TELEGRAM_TOKEN commence par 'bot' : {'OUI' if token_has_bot_prefix else 'NON'}")
+    logging.info(f"Structure générale du token : {'OK' if token_structure_ok else 'INATTENDUE'}")
+    logging.info(f"TELEGRAM_CHANNEL_ID présent : {'OUI' if channel_id_present else 'NON'}")
+    logging.info(f"TELEGRAM_CHANNEL_ID numérique : {'OUI' if channel_id_numeric else 'NON'}")
+    logging.info("==========================================")
+
+    return {
+        "token_present": token_present,
+        "token_length": token_length,
+        "token_has_colon": token_has_colon,
+        "token_has_whitespace": token_has_whitespace,
+        "token_has_bot_prefix": token_has_bot_prefix,
+        "token_structure_ok": token_structure_ok,
+        "channel_id_present": channel_id_present,
+        "channel_id_numeric": channel_id_numeric
+    }
+
+
+# ==========================================
+# TELEGRAM
+# ==========================================
+
+def telegram_is_configured():
+    return bool(TELEGRAM_TOKEN and TELEGRAM_CHANNEL_ID)
+
+
+def telegram_owner_is_configured():
+    return bool(TELEGRAM_TOKEN and TELEGRAM_OWNER_ID)
+
+
+def telegram_api_url(method):
+    return f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/{method}"
+
+
+def telegram_validate_and_prepare():
+    telegram_configuration_diagnostic()
+
+    if not TELEGRAM_TOKEN:
+        logging.warning("Telegram non configuré : TELEGRAM_TOKEN manquant.")
+        return False
+
+    try:
+        response = requests.get(telegram_api_url("getMe"), timeout=10)
+        if response.status_code != 200:
+            logging.error(f"Telegram getMe HTTP {response.status_code}: {response.text}")
+            return False
+
+        data = response.json()
+        if not data.get("ok", False):
+            logging.error(f"Token Telegram refusé : {data}")
+            return False
+
+        bot = data.get("result", {})
+        logging.info(f"Telegram connecté : @{bot.get('username', 'inconnu')} (id={bot.get('id', 'inconnu')})")
+
+        delete_response = requests.post(
+            telegram_api_url("deleteWebhook"),
+            json={"drop_pending_updates": False},
+            timeout=10
+        )
+        if delete_response.status_code == 200 and delete_response.json().get("ok", False):
+            logging.info("Telegram polling préparé : webhook supprimé.")
+        else:
+            logging.warning(f"Telegram deleteWebhook inattendu : {delete_response.text}")
+
+        return True
+
+    except Exception as e:
+        logging.error(f"Erreur préparation Telegram : {e}")
+        return False
+
+
+def send_telegram_message(message, reply_markup=None):
+    if not telegram_is_configured():
+        logging.warning("Telegram non configuré : TELEGRAM_TOKEN ou TELEGRAM_CHANNEL_ID manquant.")
+        return False
+
+    payload = {"chat_id": TELEGRAM_CHANNEL_ID, "text": str(message)}
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+
+    try:
+        response = requests.post(telegram_api_url("sendMessage"), json=payload, timeout=10)
+        if response.status_code != 200:
+            logging.error(f"Erreur Telegram HTTP {response.status_code}: {response.text}")
+            return False
+        data = response.json()
+        if not data.get("ok", False):
+            logging.error(f"Telegram a refusé le message : {data}")
+            return False
+        logging.info(f"Message Telegram envoyé avec succès vers {TELEGRAM_CHANNEL_ID}.")
+        return True
+    except Exception as e:
+        logging.error(f"Erreur envoi Telegram : {e}")
+        return False
+
+
+def send_telegram_owner_message(message, reply_markup=None):
+    if not telegram_owner_is_configured():
+        logging.warning("Interface propriétaire Telegram non configurée.")
+        return False
+
+    payload = {"chat_id": TELEGRAM_OWNER_ID, "text": str(message)}
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+
+    try:
+        response = requests.post(telegram_api_url("sendMessage"), json=payload, timeout=10)
+        if response.status_code != 200:
+            logging.error(f"Erreur Telegram propriétaire HTTP {response.status_code}: {response.text}")
+            return False
+        data = response.json()
+        if not data.get("ok", False):
+            logging.error(f"Telegram a refusé le message propriétaire : {data}")
+            return False
+        return True
+    except Exception as e:
+        logging.error(f"Erreur envoi Telegram propriétaire : {e}")
+        return False
+
+
+def telegram_owner_id():
+    return str(TELEGRAM_OWNER_ID).strip()
+
+
+def is_telegram_owner(chat_id):
+    return telegram_owner_is_configured() and str(chat_id).strip() == telegram_owner_id()
+
+
+def telegram_menu_keyboard():
+    return {
+        "inline_keyboard": [
+            [{"text": "📊 Signaux actifs", "callback_data": "active_signals"}],
+            [{"text": "📈 Paires surveillées", "callback_data": "watched_pairs"}],
+            [{"text": "📊 Statistiques", "callback_data": "stats"}],
+            [{"text": "🤖 État du bot", "callback_data": "bot_status"}],
+            [{"text": "🔄 Actualiser", "callback_data": "refresh"}]
+        ]
+    }
+
+
+def send_telegram_menu():
+    message = "🤖 *NOVA TRADE*\n\nMenu propriétaire.\nChoisissez une action :"
+    return send_telegram_owner_message(message, reply_markup=telegram_menu_keyboard())
+
+
+def telegram_answer_callback(callback_query_id):
+    if not TELEGRAM_TOKEN:
+        return False
+    try:
+        response = requests.post(
+            telegram_api_url("answerCallbackQuery"),
+            json={"callback_query_id": callback_query_id},
+            timeout=10
+        )
+        return response.status_code == 200 and response.json().get("ok", False)
+    except Exception as e:
+        logging.error(f"Erreur answerCallbackQuery Telegram : {e}")
+        return False
+
+
+def telegram_edit_message(chat_id, message_id, text):
+    if not telegram_owner_is_configured():
+        return False
+    payload = {
+        "chat_id": TELEGRAM_OWNER_ID,
+        "message_id": message_id,
+        "text": str(text),
+        "reply_markup": telegram_menu_keyboard()
+    }
+    try:
+        response = requests.post(telegram_api_url("editMessageText"), json=payload, timeout=10)
+        return response.status_code == 200 and response.json().get("ok", False)
+    except Exception as e:
+        logging.error(f"Erreur édition message Telegram : {e}")
+        return False
+
+
+# ==========================================
+# INFORMATIONS TELEGRAM
+# ==========================================
+
+def get_active_signals_message():
+    active_trades = load_json(TRADES_FILE)
+    if not active_trades:
+        return "📊 *SIGNAUX ACTIFS*\n\nAucun signal actif actuellement."
+
+    lines = ["📊 *SIGNAUX ACTIFS*", ""]
+    count = 0
+    for trade_id, trade in active_trades.items():
+        try:
+            symbol = trade.get("symbol", "INCONNU")
+            direction = trade.get("direction", "INCONNUE")
+            entry = float(trade.get("entry_price", 0))
+            current_sl = float(trade.get("current_sl", 0))
+            tp1 = float(trade.get("tp1", 0))
+            tp2 = float(trade.get("tp2", 0))
+            tp3 = float(trade.get("tp3", 0))
+            status = trade.get("status", "ACTIVE")
+
+            lines.append(
+                f"*{symbol}* — {direction}\n"
+                f"Entrée : `{format_price(symbol, entry)}`\n"
+                f"SL actuel : `{format_price(symbol, current_sl)}`\n"
+                f"TP1 : `{format_price(symbol, tp1)}`\n"
+                f"TP2 : `{format_price(symbol, tp2)}`\n"
+                f"TP3 : `{format_price(symbol, tp3)}`\n"
+                f"Statut : `{status}`\n"
+            )
+            count += 1
+        except Exception as e:
+            logging.error(f"Erreur lecture signal {trade_id}: {e}")
+
+    if count == 0:
+        lines.append("Aucun signal actif actuellement.")
+    return "\n".join(lines)
+
+
+def get_watched_pairs_message():
+    lines = ["📈 *PAIRES SURVEILLÉES*", ""]
+    for symbol in SYMBOLS:
+        lines.append(f"✅ {symbol}")
+
+    lines.extend([
+        "",
+        f"Structure : {ELLIOTT_STRUCTURE_TF.upper()}",
+        f"Déclenchement : {ELLIOTT_TRIGGER_TF.upper()}",
+        "Stratégie : Liquidité + Vagues d'Elliott + Fibonacci",
+        "Momentum : RSI14 / MACD"
+    ])
+    return "\n".join(lines)
+
+
+def get_bot_status_message():
+    active_trades = load_json(TRADES_FILE)
+    telegram_status = "🟢 Connecté" if telegram_is_configured() else "🔴 Non configuré"
+
+    lines = [
+        "🤖 *ÉTAT DU BOT*",
+        "",
+        "🟢 Application : opérationnelle",
+        "🟢 BiQuote : configuré",
+        f"📨 Telegram : {telegram_status}",
+        "🟢 Surveillance : active",
+        "",
+        f"📊 Signaux actifs : {len(active_trades)}",
+        f"📈 Paires surveillées : {len(SYMBOLS)}",
+        "",
+        "🌊 Stratégie : Liquidité + Elliott + Fibonacci",
+        "📐 Profils Fibonacci calibrés par actif + Prise de liquidité + RSI14/MACD",
+        ""
+    ]
+    for symbol in SYMBOLS:
+        lines.append(f"• {symbol}")
+    return "\n".join(lines)
+
+
+# ==========================================
+# HISTORIQUE ET STATISTIQUES
+# ==========================================
+
+def utc_now_iso():
+    return datetime.now(timezone.utc).isoformat()
 
 
 def get_pip_size(symbol):
@@ -171,10 +479,6 @@ def format_pips(value):
     return f"{value:+.2f} pips"
 
 
-def utc_now_iso():
-    return datetime.now(timezone.utc).isoformat()
-
-
 def parse_utc_datetime(value):
     if not value:
         return None
@@ -187,148 +491,24 @@ def parse_utc_datetime(value):
         return None
 
 
-def get_zone_tolerance(symbol, atr):
-    sym = str(symbol or "").upper()
-    atr_val = max(float(atr or 0.0), 0.0)
-    if sym == "BTCUSD":
-        return max(atr_val * 0.20, 35.0)
-    if sym == "XAUUSD":
-        return max(atr_val * 0.20, 0.50)
-    return max(atr_val * 0.20, 0.00020)
-
-
-def get_min_zone_size(symbol, atr):
-    sym = str(symbol or "").upper()
-    atr_val = max(float(atr or 0.0), 0.0)
-    if sym == "BTCUSD":
-        return max(atr_val * 0.35, 50.0)
-    if sym == "XAUUSD":
-        return max(atr_val * 0.35, 0.70)
-    return max(atr_val * 0.35, 0.00025)
-
-
-def get_sl_buffer(symbol, atr):
-    sym = str(symbol or "").upper()
-    atr_val = max(float(atr or 0.0), 0.0)
-    if sym == "BTCUSD":
-        return max(atr_val * 0.40, 40.0)
-    if sym == "XAUUSD":
-        return max(atr_val * 0.40, 0.65)
-    return max(atr_val * 0.40, 0.00025)
-
-
-def load_json(filename):
-    with _json_lock:
-        if not os.path.exists(filename):
-            return {}
-        try:
-            with open(filename, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                return data
-        except Exception as e:
-            logging.error(f"Impossible de charger {filename}: {e}")
-        return {}
-
-
-def save_json(filename, data):
-    tmp_path = f"{filename}.tmp"
-    with _json_lock:
-        try:
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=4, ensure_ascii=False)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp_path, filename)
-        except Exception as e:
-            logging.error(f"Impossible de sauvegarder {filename}: {e}")
-            if os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-
-
-def is_symbol_in_cooldown(symbol, now_utc=None):
-    if now_utc is None:
-        now_utc = datetime.now(timezone.utc)
-    sym = str(symbol or "").upper()
-
-    active_trades = load_json(TRADES_FILE)
-    for tr in active_trades.values():
-        if str(tr.get("symbol", "")).upper() == sym:
-            return True
-
-    cooldowns = load_json(COOLDOWN_FILE)
-    last_iso = cooldowns.get(sym)
-    if last_iso:
-        last_dt = parse_utc_datetime(last_iso)
-        if last_dt is not None:
-            elapsed = (now_utc - last_dt).total_seconds()
-            if elapsed < max(SIGNAL_COOLDOWN_MINUTES, 1) * 60:
-                return True
-
-    return False
-
-
-def mark_symbol_cooldown(symbol, now_utc=None):
-    if now_utc is None:
-        now_utc = datetime.now(timezone.utc)
-    sym = str(symbol or "").upper()
-    cooldowns = load_json(COOLDOWN_FILE)
-    cooldowns[sym] = now_utc.isoformat()
-    save_json(COOLDOWN_FILE, cooldowns)
-
-
-# ==========================================
-# DIFFUSION TELEGRAM UNIQUEMENT
-# ==========================================
-
-def telegram_is_configured():
-    return bool(TELEGRAM_TOKEN and TELEGRAM_CHANNEL_ID)
-
-
-def telegram_api_url(method):
-    return f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/{method}"
-
-
-def send_telegram_message(message):
-    if not telegram_is_configured():
-        logging.warning("Telegram non configuré pour la diffusion : TELEGRAM_TOKEN ou TELEGRAM_CHANNEL_ID manquant.")
-        return False
-    payload = {"chat_id": TELEGRAM_CHANNEL_ID, "text": str(message)}
-    try:
-        response = requests.post(telegram_api_url("sendMessage"), json=payload, timeout=10)
-        if response.status_code != 200 or not response.json().get("ok", False):
-            logging.error(f"Échec diffusion Telegram : {response.text}")
-            return False
-        return True
-    except Exception as e:
-        logging.error(f"Erreur diffusion Telegram : {e}")
-        return False
-
-
-# ==========================================
-# HISTORIQUE & STATISTIQUES
-# ==========================================
-
 def ensure_trade_history_record(trade_id, trade):
     history = load_json(TRADE_HISTORY_FILE)
     if trade_id in history:
         return
+
     history[trade_id] = {
         "trade_id": trade_id,
         "symbol": trade.get("symbol", "INCONNU"),
         "direction": trade.get("direction", "INCONNUE"),
-        "h1_trend": trade.get("h1_trend"),
-        "zone_type": trade.get("zone_type"),
         "entry_price": trade.get("entry_price"),
         "initial_sl": trade.get("initial_sl"),
         "current_sl": trade.get("current_sl"),
         "tp1": trade.get("tp1"),
         "tp2": trade.get("tp2"),
         "tp3": trade.get("tp3"),
-        "r_distance": trade.get("r_distance"),
+        "pattern": trade.get("pattern"),
+        "setup_type": trade.get("setup_type"),
+        "fib_context": trade.get("fib_context", {}),
         "created_at": trade.get("created_at", utc_now_iso()),
         "status": "ACTIVE",
         "result": None,
@@ -345,13 +525,18 @@ def record_trade_event(trade_id, event, price=None):
     history = load_json(TRADE_HISTORY_FILE)
     if trade_id not in history:
         return
+
     event_data = {"event": event, "timestamp": utc_now_iso()}
     if price is not None:
         event_data["price"] = price
-        tr = history[trade_id]
+        event_trade = history[trade_id]
         event_data["pips_from_entry"] = calculate_pips(
-            tr.get("symbol"), tr.get("direction"), tr.get("entry_price"), price
+            event_trade.get("symbol"),
+            event_trade.get("direction"),
+            event_trade.get("entry_price"),
+            price
         )
+
     history[trade_id].setdefault("events", []).append(event_data)
     save_json(TRADE_HISTORY_FILE, history)
 
@@ -359,7 +544,9 @@ def record_trade_event(trade_id, event, price=None):
 def close_trade_in_history(trade_id, result, close_price):
     history = load_json(TRADE_HISTORY_FILE)
     if trade_id not in history:
+        logging.warning(f"Historique absent pour le trade {trade_id}.")
         return
+
     closed_trade = history[trade_id]
     pips_result = calculate_pips(
         closed_trade.get("symbol"),
@@ -393,7 +580,7 @@ def close_trade_in_history(trade_id, result, close_price):
 
 def get_statistics(start_datetime=None, end_datetime=None):
     history = load_json(TRADE_HISTORY_FILE)
-    stats = {
+    statistics = {
         "signals_generated": 0,
         "buy_signals": 0,
         "sell_signals": 0,
@@ -408,151 +595,348 @@ def get_statistics(start_datetime=None, end_datetime=None):
         "total_pips_gained": 0.0,
         "total_pips_lost": 0.0,
         "net_pips": 0.0,
-        "pips_by_symbol": {}
+        "pips_by_symbol": {},
+        "symbols": {},
+        "trades": []
     }
 
-    for trade in history.values():
-        created_dt = parse_utc_datetime(trade.get("created_at"))
-        closed_dt = parse_utc_datetime(trade.get("closed_at"))
-        start_b = start_datetime.replace(tzinfo=timezone.utc) if start_datetime and start_datetime.tzinfo is None else start_datetime
-        end_b = end_datetime.replace(tzinfo=timezone.utc) if end_datetime and end_datetime.tzinfo is None else end_datetime
+    start_bound = (
+        start_datetime.replace(tzinfo=timezone.utc)
+        if start_datetime is not None and start_datetime.tzinfo is None
+        else start_datetime
+    )
+    end_bound = (
+        end_datetime.replace(tzinfo=timezone.utc)
+        if end_datetime is not None and end_datetime.tzinfo is None
+        else end_datetime
+    )
 
-        created_ok = True
-        if start_datetime is not None:
-            created_ok = created_dt is not None and created_dt >= start_b
-        if end_datetime is not None:
-            created_ok = created_ok and created_dt is not None and created_dt < end_b
+    for trade_id, trade in history.items():
+        try:
+            created_at = trade.get("created_at")
+            closed_at = trade.get("closed_at")
+            created_dt = parse_utc_datetime(created_at)
+            closed_dt = parse_utc_datetime(closed_at)
 
-        if created_ok:
-            stats["signals_generated"] += 1
-            if trade.get("direction") == "BUY":
-                stats["buy_signals"] += 1
-            elif trade.get("direction") == "SELL":
-                stats["sell_signals"] += 1
-
-        for ev in trade.get("events", []):
-            ev_dt = parse_utc_datetime(ev.get("timestamp"))
-            ev_ok = True
+            created_in_period = True
             if start_datetime is not None:
-                ev_ok = ev_dt is not None and ev_dt >= start_b
+                created_in_period = created_dt is not None and created_dt >= start_bound
             if end_datetime is not None:
-                ev_ok = ev_ok and ev_dt is not None and ev_dt < end_b
-            if not ev_ok:
-                continue
-            name = ev.get("event")
-            if name == "TP1_HIT":
-                stats["tp1_hits"] += 1
-            elif name == "TP2_HIT":
-                stats["tp2_hits"] += 1
-            elif name == "TP3_HIT":
-                stats["tp3_hits"] += 1
-            elif name == "BREAK_EVEN":
-                stats["break_even"] += 1
+                created_in_period = created_in_period and created_dt is not None and created_dt < end_bound
 
-        if trade.get("status") == "CLOSED":
-            closed_ok = True
+            closed_in_period = True
             if start_datetime is not None:
-                closed_ok = closed_dt is not None and closed_dt >= start_b
+                closed_in_period = closed_dt is not None and closed_dt >= start_bound
             if end_datetime is not None:
-                closed_ok = closed_ok and closed_dt is not None and closed_dt < end_b
-            if not closed_ok:
-                continue
+                closed_in_period = closed_in_period and closed_dt is not None and closed_dt < end_bound
 
-            pips_val = float(trade.get("pips_result") or 0.0)
-            if pips_val > 0:
-                stats["total_pips_gained"] += pips_val
-            elif pips_val < 0:
-                stats["total_pips_lost"] += abs(pips_val)
-            stats["net_pips"] += pips_val
+            if created_in_period:
+                statistics["signals_generated"] += 1
+                direction = trade.get("direction")
+                if direction == "BUY":
+                    statistics["buy_signals"] += 1
+                elif direction == "SELL":
+                    statistics["sell_signals"] += 1
 
-            sym = trade.get("symbol", "INCONNU")
-            sym_p = stats["pips_by_symbol"].setdefault(sym, {"gained": 0.0, "lost": 0.0, "net": 0.0})
-            if pips_val > 0:
-                sym_p["gained"] += pips_val
-            elif pips_val < 0:
-                sym_p["lost"] += abs(pips_val)
-            sym_p["net"] += pips_val
+                symbol = trade.get("symbol", "INCONNU")
+                statistics["symbols"][symbol] = statistics["symbols"].get(symbol, 0) + 1
 
-            res = trade.get("result")
-            if res == "TP3":
-                stats["closed_tp3"] += 1
-            elif res == "SL":
-                stats["closed_sl"] += 1
-            elif res != "BREAK_EVEN":
-                stats["closed_other"] += 1
-        elif created_ok:
-            stats["still_active"] += 1
+            for event in trade.get("events", []):
+                event_name = event.get("event")
+                event_dt = parse_utc_datetime(event.get("timestamp"))
+                in_period = True
+                if start_datetime is not None:
+                    in_period = event_dt is not None and event_dt >= start_bound
+                if end_datetime is not None:
+                    in_period = in_period and event_dt is not None and event_dt < end_bound
+                if not in_period:
+                    continue
+                if event_name == "TP1_HIT":
+                    statistics["tp1_hits"] += 1
+                elif event_name == "TP2_HIT":
+                    statistics["tp2_hits"] += 1
+                elif event_name == "TP3_HIT":
+                    statistics["tp3_hits"] += 1
+                elif event_name == "BREAK_EVEN":
+                    statistics["break_even"] += 1
 
-    return stats
+            if trade.get("status") == "CLOSED":
+                if not closed_in_period:
+                    continue
+                result = trade.get("result")
+                pips_result = trade.get("pips_result")
+                if pips_result is None:
+                    pips_result = calculate_pips(
+                        trade.get("symbol"),
+                        trade.get("direction"),
+                        trade.get("entry_price"),
+                        trade.get("close_price")
+                    )
+                pips_result = float(pips_result or 0.0)
+                if pips_result > 0:
+                    statistics["total_pips_gained"] += pips_result
+                elif pips_result < 0:
+                    statistics["total_pips_lost"] += abs(pips_result)
+                statistics["net_pips"] += pips_result
+
+                symbol = trade.get("symbol", "INCONNU")
+                sp = statistics["pips_by_symbol"].setdefault(symbol, {"gained": 0.0, "lost": 0.0, "net": 0.0})
+                if pips_result > 0:
+                    sp["gained"] += pips_result
+                elif pips_result < 0:
+                    sp["lost"] += abs(pips_result)
+                sp["net"] += pips_result
+
+                if result == "TP3":
+                    statistics["closed_tp3"] += 1
+                elif result == "SL":
+                    statistics["closed_sl"] += 1
+                elif result != "BREAK_EVEN":
+                    statistics["closed_other"] += 1
+            elif created_in_period:
+                statistics["still_active"] += 1
+
+            statistics["trades"].append({
+                "trade_id": trade_id,
+                "symbol": trade.get("symbol", "INCONNU"),
+                "direction": trade.get("direction", "INCONNUE"),
+                "created_at": created_at,
+                "closed_at": closed_at,
+                "result": trade.get("result"),
+                "pips_result": trade.get("pips_result")
+            })
+        except Exception as e:
+            logging.error(f"Erreur calcul statistiques du trade {trade_id}: {e}")
+
+    total_closed = (
+        statistics["closed_tp3"]
+        + statistics["closed_sl"]
+        + statistics["closed_other"]
+        + statistics["break_even"]
+    )
+    if total_closed > 0:
+        statistics["tp3_rate"] = statistics["closed_tp3"] / total_closed * 100
+        statistics["sl_rate"] = statistics["closed_sl"] / total_closed * 100
+    else:
+        statistics["tp3_rate"] = 0
+        statistics["sl_rate"] = 0
+
+    return statistics
 
 
-def format_statistics_message(stats, title="📊 STATISTIQUES NOVA TRADE MTF"):
+def format_statistics_message(statistics, title="📊 STATISTIQUES NOVA TRADE"):
     lines = [
         f"*{title}*",
         "",
-        f"• Signaux générés : {stats['signals_generated']} (BUY: {stats['buy_signals']} / SELL: {stats['sell_signals']})",
-        f"• Clôtures TP3 : {stats['closed_tp3']} | SL : {stats['closed_sl']} | Actifs : {stats['still_active']}",
-        f"• Pips gagnés : +{stats['total_pips_gained']:.2f} | Perdus : -{stats['total_pips_lost']:.2f}",
-        f"• Résultat net : {format_pips(stats['net_pips'])}",
+        "📡 *SIGNAUX*",
+        f"• Signaux générés : {statistics['signals_generated']}",
+        f"• BUY : {statistics['buy_signals']}",
+        f"• SELL : {statistics['sell_signals']}",
         "",
-        "📋 *PAR ACTIF*"
+        "🎯 *RÉSULTATS*",
+        f"• TP3 : {statistics['closed_tp3']}",
+        f"• SL : {statistics['closed_sl']}",
+        f"• Autres clôtures : {statistics['closed_other']}",
+        f"• Encore actifs : {statistics['still_active']}",
+        "",
+        "💹 *BILAN EN PIPS (TRADES CLÔTURÉS)*",
+        f"• Pips gagnés : +{statistics['total_pips_gained']:.2f}",
+        f"• Pips perdus : -{statistics['total_pips_lost']:.2f}",
+        f"• Résultat net : {format_pips(statistics['net_pips'])}",
     ]
-    for symbol in SYMBOLS:
-        sp = stats.get("pips_by_symbol", {}).get(symbol)
-        if sp:
-            lines.append(f"• {symbol} : +{sp['gained']:.2f} / -{sp['lost']:.2f} = {format_pips(sp['net'])}")
     return "\n".join(lines)
+
+
+def get_all_time_statistics_message():
+    return format_statistics_message(get_statistics(), title="📊 STATISTIQUES NOVA TRADE")
 
 
 def generate_weekly_report():
     now = datetime.now(timezone.utc)
     monday = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
     saturday = monday + timedelta(days=5)
+
     if now.weekday() != 5 or now.hour != 0 or now.minute != 0:
         return False
+
     report_key = saturday.strftime("%Y-%m-%d")
-    reports = load_json(WEEKLY_REPORTS_FILE)
-    if report_key in reports:
+    weekly_reports = load_json(WEEKLY_REPORTS_FILE)
+    if report_key in weekly_reports:
         return False
-    stats = get_statistics(start_datetime=monday, end_datetime=saturday)
-    msg = (
-        "📊 *RAPPORT HEBDOMADAIRE NOVA TRADE MTF*\n\n"
-        f"Période : {monday.strftime('%d/%m/%Y')} → {(saturday - timedelta(seconds=1)).strftime('%d/%m/%Y')} UTC\n\n"
-        + format_statistics_message(stats, title="📊 RÉSULTATS DE LA SEMAINE")
+
+    statistics = get_statistics(start_datetime=monday, end_datetime=saturday)
+    period_text = f"{monday.strftime('%d/%m/%Y')} → {(saturday - timedelta(seconds=1)).strftime('%d/%m/%Y')}"
+    net_pips = float(statistics.get("net_pips", 0.0))
+    if net_pips > 0:
+        weekly_verdict = f"🏆 BILAN : SEMAINE GAGNANTE de {net_pips:.2f} pips."
+    elif net_pips < 0:
+        weekly_verdict = f"📉 BILAN : SEMAINE PERDANTE de {abs(net_pips):.2f} pips."
+    else:
+        weekly_verdict = "⚖️ BILAN : SEMAINE À L'ÉQUILIBRE (0.00 pip net)."
+
+    report_message = (
+        "📊 *RAPPORT HEBDOMADAIRE NOVA TRADE*\n\n"
+        f"Période : {period_text} UTC\n\n"
+        f"{weekly_verdict}\n\n"
+        + format_statistics_message(statistics, title="📊 RÉSULTATS DE LA SEMAINE")
     )
-    if not send_telegram_message(msg):
+    if not send_telegram_message(report_message):
         return False
-    reports[report_key] = {"generated_at": now.isoformat(), "statistics": stats}
-    save_json(WEEKLY_REPORTS_FILE, reports)
+
+    weekly_reports[report_key] = {
+        "period_start": monday.isoformat(),
+        "period_end": saturday.isoformat(),
+        "generated_at": now.isoformat(),
+        "statistics": statistics
+    }
+    save_json(WEEKLY_REPORTS_FILE, weekly_reports)
     return True
+
+
+def handle_telegram_callback(callback_query):
+    try:
+        callback_id = callback_query.get("id")
+        message = callback_query.get("message", {})
+        chat_id = message.get("chat", {}).get("id")
+        message_id = message.get("message_id")
+        data = callback_query.get("data", "")
+
+        if not is_telegram_owner(chat_id):
+            telegram_answer_callback(callback_id)
+            return
+
+        telegram_answer_callback(callback_id)
+        if data == "active_signals":
+            text = get_active_signals_message()
+        elif data == "watched_pairs":
+            text = get_watched_pairs_message()
+        elif data == "stats":
+            text = get_all_time_statistics_message()
+        elif data == "bot_status":
+            text = get_bot_status_message()
+        elif data == "refresh":
+            text = get_bot_status_message() + "\n\n" + get_active_signals_message()
+        else:
+            return
+
+        if message_id is not None:
+            telegram_edit_message(chat_id, message_id, text)
+    except Exception as e:
+        logging.exception(f"Erreur traitement bouton Telegram : {e}")
+
+
+def telegram_polling_loop():
+    telegram_configuration_diagnostic()
+    if not telegram_owner_is_configured() or not telegram_validate_and_prepare():
+        return
+
+    logging.info("Thread de contrôle Telegram démarré.")
+    offset = None
+    while True:
+        try:
+            params = {"timeout": 20}
+            if offset is not None:
+                params["offset"] = offset
+            response = requests.get(telegram_api_url("getUpdates"), params=params, timeout=30)
+            if response.status_code != 200:
+                time.sleep(5)
+                continue
+            data = response.json()
+            if not data.get("ok", False):
+                time.sleep(5)
+                continue
+
+            for update in data.get("result", []):
+                update_id = update.get("update_id")
+                if update_id is not None:
+                    offset = update_id + 1
+                if "callback_query" in update:
+                    handle_telegram_callback(update["callback_query"])
+                    continue
+                message = update.get("message")
+                if not message:
+                    continue
+                chat_id = message.get("chat", {}).get("id")
+                text = message.get("text", "")
+                if not is_telegram_owner(chat_id):
+                    continue
+                if text in ["/start", "/menu"]:
+                    send_telegram_menu()
+                elif text == "/stats":
+                    send_telegram_owner_message(get_all_time_statistics_message(), reply_markup=telegram_menu_keyboard())
+        except Exception as e:
+            logging.error(f"Erreur boucle Telegram : {e}")
+            time.sleep(5)
+
+
+# ==========================================
+# PERSISTANCE JSON (VERROU + ÉCRITURE ATOMIQUE)
+# ==========================================
+
+def load_json(filename):
+    with _json_lock:
+        if not os.path.exists(filename):
+            return {}
+        try:
+            with open(filename, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+        except Exception as e:
+            logging.error(f"Impossible de charger {filename}: {e}")
+        return {}
+
+
+def save_json(filename, data):
+    tmp_path = f"{filename}.tmp"
+    with _json_lock:
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=4, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, filename)
+        except Exception as e:
+            logging.error(f"Impossible de sauvegarder {filename}: {e}")
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
 
 # ==========================================
 # BIQUOTE — OHLC & PRIX LIVE
 # ==========================================
 
-def fetch_biquote_ohlcv(symbol, timeframe="5m", count=160):
+def fetch_biquote_ohlcv(symbol, timeframe="1h", count=180):
     url = f"{BIQUOTE_BASE_URL}/{symbol}/ohlc"
     params = {"interval": timeframe, "limit": count}
     try:
         response = requests.get(url, params=params, timeout=15)
         if response.status_code != 200:
+            logging.error(f"Erreur API BiQuote ({response.status_code}) pour {symbol} {timeframe}: {response.text}")
             return pd.DataFrame()
+
         bars = response.json().get("bars")
         if not isinstance(bars, list) or not bars:
             return pd.DataFrame()
+
         df = pd.DataFrame(bars)
         if "openTime" in df.columns:
             df["timestamp"] = df["openTime"]
+
         required = ["timestamp", "open", "high", "low", "close"]
         if any(col not in df.columns for col in required):
             return pd.DataFrame()
+
         for col in ["open", "high", "low", "close"]:
             df[col] = pd.to_numeric(df[col], errors="coerce")
         df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce", utc=True)
-        return df.dropna(subset=required).sort_values("timestamp").reset_index(drop=True)
+        df = df.dropna(subset=required).sort_values("timestamp").reset_index(drop=True)
+        return df
     except Exception as e:
-        logging.error(f"Erreur OHLC BiQuote {symbol} {timeframe}: {e}")
+        logging.error(f"Erreur récupération OHLC BiQuote {symbol} {timeframe}: {e}")
         return pd.DataFrame()
 
 
@@ -570,940 +954,676 @@ def fetch_biquote_live_price(symbol):
 
 
 # ==========================================
-# ANNONCES ÉCONOMIQUES & SESSIONS
+# STRATÉGIE : LIQUIDITÉ + ELLIOTT + FIBONACCI
 # ==========================================
 
-def load_economic_events():
-    raw_events = []
-    if ECONOMIC_EVENTS_JSON:
-        try:
-            parsed = json.loads(ECONOMIC_EVENTS_JSON)
-            if isinstance(parsed, list):
-                raw_events.extend(parsed)
-        except Exception:
-            pass
-    if ECONOMIC_CALENDAR_URL:
-        try:
-            resp = requests.get(ECONOMIC_CALENDAR_URL, timeout=10)
-            if resp.status_code == 200:
-                payload = resp.json()
-                if isinstance(payload, list):
-                    raw_events.extend(payload)
-                elif isinstance(payload, dict) and isinstance(payload.get("events"), list):
-                    raw_events.extend(payload["events"])
-        except Exception:
-            pass
-
-    events = []
-    for item in raw_events:
-        if not isinstance(item, dict):
-            continue
-        title = str(item.get("title") or item.get("event") or "Événement macro").strip()
-        currency = str(item.get("currency") or "USD").strip().upper()
-        impact = str(item.get("impact") or "HIGH").strip().upper()
-        dt = parse_utc_datetime(item.get("time") or item.get("scheduled_at") or item.get("timestamp"))
-        if dt is None or impact not in ("HIGH", "MEDIUM") or currency not in ("USD", "BTC", "ALL"):
-            continue
-        events.append({
-            "id": str(item.get("id") or f"{title}_{dt.isoformat()}"),
-            "title": title,
-            "currency": currency,
-            "impact": impact,
-            "scheduled_at": dt
-        })
-    return events
+def is_in_killzone_utc(now_utc=None):
+    if not USE_KILLZONE_12_17_UTC:
+        return True
+    dt = now_utc or datetime.now(timezone.utc)
+    return 12 <= dt.hour < 17
 
 
-def check_economic_news_alerts(now_utc=None):
-    if now_utc is None:
-        now_utc = datetime.now(timezone.utc)
-    events = load_economic_events()
-    if not events:
-        return
-    sent_alerts = load_json(NEWS_ALERTS_FILE)
-    lead_delta = timedelta(minutes=max(NEWS_ALERT_LEAD_MINUTES, 1))
-    updated = False
-
-    for ev in events:
-        alert_key = f"{ev['id']}_{ev['scheduled_at'].isoformat()}"
-        if alert_key in sent_alerts:
-            continue
-        delta = ev["scheduled_at"] - now_utc
-        if timedelta(seconds=0) <= delta <= lead_delta:
-            msg = (
-                f"📰 *ANNONCE ÉCONOMIQUE À VENIR*\n"
-                f"📌 {ev['title']} ({ev['currency']}) — {ev['impact']}\n"
-                f"🕒 {ev['scheduled_at'].strftime('%Y-%m-%d %H:%M UTC')}"
-            )
-            if send_telegram_message(msg):
-                sent_alerts[alert_key] = {"title": ev["title"], "sent_at": now_utc.isoformat()}
-                updated = True
-
-    if updated:
-        save_json(NEWS_ALERTS_FILE, sent_alerts)
+def is_in_symbol_session_gmt(symbol, now_utc=None):
+    if not ENFORCE_SESSION_WINDOWS:
+        return True
+    dt = now_utc or datetime.now(timezone.utc)
+    profile = get_symbol_profile(symbol)
+    windows = profile.get("sessions_gmt", [])
+    if not windows:
+        return True
+    return any(start_h <= dt.hour < end_h for start_h, end_h in windows)
 
 
-def get_economic_news_state(now_utc=None):
-    if now_utc is None:
-        now_utc = datetime.now(timezone.utc)
-    events = load_economic_events()
-    before_d = timedelta(minutes=max(NEWS_BLACKOUT_BEFORE_MIN, 0))
-    after_d = timedelta(minutes=max(NEWS_BLACKOUT_AFTER_MIN, 0))
-    post_d = timedelta(minutes=max(POST_NEWS_WINDOW_MINUTES, 15))
-
-    for ev in events:
-        if ev["impact"] == "HIGH" and (ev["scheduled_at"] - before_d <= now_utc <= ev["scheduled_at"] + after_d):
-            return {"in_blackout": True, "post_news_active": False, "event": ev}
-    for ev in events:
-        if ev["impact"] == "HIGH" and (ev["scheduled_at"] + after_d < now_utc <= ev["scheduled_at"] + post_d):
-            return {"in_blackout": False, "post_news_active": True, "event": ev}
-    return {"in_blackout": False, "post_news_active": False, "event": None}
-
-
-def get_trading_session(now_utc=None):
-    if now_utc is None:
-        now_utc = datetime.now(timezone.utc)
-    london = now_utc.astimezone(ZoneInfo("Europe/London"))
-    new_york = now_utc.astimezone(ZoneInfo("America/New_York"))
-    london_on = 8 <= london.hour < 17
-    ny_on = 8 <= new_york.hour < 17
-    if london_on and ny_on:
-        return "LONDRES + NEW YORK", True
-    if london_on:
-        return "LONDRES", True
-    if ny_on:
-        return "NEW YORK", True
-    return "HORS SESSION PRIORITAIRE", False
-
-
-# ==========================================
-# STRATÉGIE MTF : H1 -> M15 -> M5 -> M1 -> M5
-# ==========================================
-
-def detect_h1_trend(df_h1):
-    if df_h1 is None or len(df_h1) < 55:
-        return "NEUTRAL"
-
-    close = df_h1["close"]
-    ema20 = close.ewm(span=20, adjust=False, min_periods=20).mean()
-    ema50 = close.ewm(span=50, adjust=False, min_periods=50).mean()
-
-    last_closed = df_h1.iloc[-2]
-    last_close = float(last_closed["close"])
-    e20 = float(ema20.iloc[-2])
-    e50 = float(ema50.iloc[-2])
-
-    win = df_h1.iloc[-18:-1]
-    mid = len(win) // 2
-    h1_part = float(win["high"].iloc[:mid].max())
-    h2_part = float(win["high"].iloc[mid:].max())
-    l1_part = float(win["low"].iloc[:mid].min())
-    l2_part = float(win["low"].iloc[mid:].min())
-
-    bull_structure = (h2_part > h1_part) and (l2_part >= l1_part)
-    bear_structure = (l2_part < l1_part) and (h2_part <= h1_part)
-
-    bull_ema = (e20 > e50) and (last_close >= e20 * 0.998)
-    bear_ema = (e20 < e50) and (last_close <= e20 * 1.002)
-
-    if bull_structure and bull_ema:
-        return "BULLISH"
-    if bear_structure and bear_ema:
-        return "BEARISH"
-    return "NEUTRAL"
-
-
-def extract_m15_key_zones(symbol, df_m15, h1_trend):
-    zones = []
-    if df_m15 is None or len(df_m15) < 40 or h1_trend not in ("BULLISH", "BEARISH"):
-        return zones
-
+def compute_atr_series(df, period=14):
+    high = df["high"].astype(float)
+    low = df["low"].astype(float)
+    prev_close = df["close"].astype(float).shift(1)
     tr = pd.concat([
-        df_m15["high"] - df_m15["low"],
-        (df_m15["high"] - df_m15["close"].shift(1)).abs(),
-        (df_m15["low"] - df_m15["close"].shift(1)).abs()
+        high - low,
+        (high - prev_close).abs(),
+        (low - prev_close).abs()
     ], axis=1).max(axis=1)
-    atr = float(tr.rolling(14, min_periods=14).mean().iloc[-2] or 0.0)
-    if atr <= 0:
-        return zones
+    return tr.rolling(period, min_periods=period).mean()
 
-    tol = get_zone_tolerance(symbol, atr)
-    min_zone = get_min_zone_size(symbol, atr)
-    hist = df_m15.iloc[:-2]
-    current_price = float(df_m15["close"].iloc[-2])
 
-    for i in range(3, len(hist) - 3):
-        if h1_trend == "BULLISH":
-            h_val = float(hist["high"].iloc[i])
-            if h_val >= float(hist["high"].iloc[i - 3:i + 4].max()):
-                after = hist.iloc[i + 1:]
-                if not after.empty and float(after["close"].max()) > (h_val + tol * 0.25):
-                    zones.append({
-                        "zone_id": f"M15_SR_BUY_{i}",
-                        "direction": "BUY",
-                        "zone_type": "SUPPORT_M15_POLARITE",
-                        "low": h_val - tol,
-                        "high": h_val + tol * 0.5,
-                        "level": h_val,
-                        "distance_to_price": abs(current_price - h_val)
-                    })
-                    break
+def detect_zigzag_pivots(df, depth=ZIGZAG_DEPTH, deviation_pct=ZIGZAG_DEVIATION_PCT, atr_mult=ZIGZAG_ATR_MULT):
+    """
+    Extrait les pivots alternés (H / L) uniquement sur des zones confirmées
+    (en limitant le repeint des bougies récentes) avec un seuil adaptatif
+    basé sur l'ATR et la déviation minimale en pourcentage.
+    """
+    if df is None or len(df) < max(depth * 2 + 3, 25):
+        return []
+
+    highs = df["high"].astype(float).values
+    lows = df["low"].astype(float).values
+    atr_series = compute_atr_series(df, period=14)
+    n = len(df)
+    last_confirmed_idx = max(depth + 1, n - depth - 1)
+    raw_pivots = []
+
+    for i in range(depth, last_confirmed_idx):
+        win_h = highs[max(0, i - depth):min(n, i + depth + 1)]
+        win_l = lows[max(0, i - depth):min(n, i + depth + 1)]
+        if highs[i] == np.max(win_h):
+            raw_pivots.append({"index": i, "type": "H", "price": float(highs[i]), "timestamp": df["timestamp"].iloc[i]})
+        if lows[i] == np.min(win_l):
+            raw_pivots.append({"index": i, "type": "L", "price": float(lows[i]), "timestamp": df["timestamp"].iloc[i]})
+
+    if not raw_pivots:
+        return []
+
+    alternating = []
+    for p in raw_pivots:
+        atr_val = atr_series.iloc[p["index"]]
+        min_move_atr = float(atr_val) * atr_mult if pd.notna(atr_val) and atr_val > 0 else 0.0
+
+        if not alternating:
+            alternating.append(p)
+            continue
+
+        last = alternating[-1]
+        if p["type"] == last["type"]:
+            if p["type"] == "H" and p["price"] >= last["price"]:
+                alternating[-1] = p
+            elif p["type"] == "L" and p["price"] <= last["price"]:
+                alternating[-1] = p
         else:
-            l_val = float(hist["low"].iloc[i])
-            if l_val <= float(hist["low"].iloc[i - 3:i + 4].min()):
-                after = hist.iloc[i + 1:]
-                if not after.empty and float(after["close"].min()) < (l_val - tol * 0.25):
-                    zones.append({
-                        "zone_id": f"M15_SR_SELL_{i}",
-                        "direction": "SELL",
-                        "zone_type": "RESISTANCE_M15_POLARITE",
-                        "low": l_val - tol * 0.5,
-                        "high": l_val + tol,
-                        "level": l_val,
-                        "distance_to_price": abs(current_price - l_val)
-                    })
-                    break
+            price_diff = abs(p["price"] - last["price"])
+            pct_move = price_diff / max(abs(last["price"]), 1e-9) * 100.0
+            atr_ok = (price_diff >= min_move_atr) if min_move_atr > 0 else (pct_move >= deviation_pct)
+            if atr_ok and pct_move >= (deviation_pct * 0.5):
+                alternating.append(p)
 
-    for i in range(max(1, len(hist) - 35), len(hist) - 2):
-        o_i = float(hist["open"].iloc[i])
-        c_i = float(hist["close"].iloc[i])
-        h_i = float(hist["high"].iloc[i])
-        l_i = float(hist["low"].iloc[i])
-        if abs(c_i - o_i) < min_zone * 0.5:
-            continue
-        after = hist.iloc[i + 1:]
-        if after.empty:
-            continue
-
-        if h1_trend == "BUY" and c_i < o_i and float(after["close"].max()) > (h_i + tol * 0.25):
-            zones.append({
-                "zone_id": f"M15_OB_BUY_{i}",
-                "direction": "BUY",
-                "zone_type": "ORDER_BLOCK_M15",
-                "low": l_i,
-                "high": h_i,
-                "level": (l_i + h_i) / 2.0,
-                "distance_to_price": abs(current_price - ((l_i + h_i) / 2.0))
-            })
-            break
-
-        if h1_trend == "SELL" and c_i > o_i and float(after["close"].min()) < (l_i - tol * 0.25):
-            zones.append({
-                "zone_id": f"M15_OB_SELL_{i}",
-                "direction": "SELL",
-                "zone_type": "ORDER_BLOCK_M15",
-                "low": l_i,
-                "high": h_i,
-                "level": (l_i + h_i) / 2.0,
-                "distance_to_price": abs(current_price - ((l_i + h_i) / 2.0))
-            })
-            break
-
-    for i in range(1, len(hist) - 2):
-        h_prev = float(hist["high"].iloc[i - 1])
-        l_prev = float(hist["low"].iloc[i - 1])
-        h_next = float(hist["high"].iloc[i + 1])
-        l_next = float(hist["low"].iloc[i + 1])
-
-        if h1_trend == "BUY" and l_next > h_prev and (l_next - h_prev) >= min_zone:
-            gap_low, gap_high = h_prev, l_next
-            zones.append({
-                "zone_id": f"M15_FVG_BUY_{i}",
-                "direction": "BUY",
-                "zone_type": "FVG_M15",
-                "low": gap_low,
-                "high": gap_high,
-                "level": (gap_low + gap_high) / 2.0,
-                "distance_to_price": abs(current_price - ((gap_low + gap_high) / 2.0))
-            })
-            break
-
-        if h1_trend == "SELL" and h_next < l_prev and (l_prev - h_next) >= min_zone:
-            gap_low, gap_high = h_next, l_prev
-            zones.append({
-                "zone_id": f"M15_FVG_SELL_{i}",
-                "direction": "SELL",
-                "zone_type": "FVG_M15",
-                "low": gap_low,
-                "high": gap_high,
-                "level": (gap_low + gap_high) / 2.0,
-                "distance_to_price": abs(current_price - ((gap_low + gap_high) / 2.0))
-            })
-            break
-
-    zones.sort(key=lambda z: z["distance_to_price"])
-    return zones
+    return alternating
 
 
-def m5_touches_zone(df_m5, zone):
-    if df_m5 is None or len(df_m5) < 3:
-        return False
-    candle = df_m5.iloc[-2]
-    return (float(candle["low"]) <= float(zone["high"])) and (float(candle["high"]) >= float(zone["low"]))
+def near_fib_ratio(actual_ratio, target_ratio, tol):
+    return abs(actual_ratio - target_ratio) <= tol
 
 
-def extract_m5_liquidity_levels(symbol, df_m5, atr):
-    pools = []
-    if df_m5 is None or len(df_m5) < 15:
-        return pools
-    tol = get_zone_tolerance(symbol, atr)
-    win = df_m5.iloc[-80:-1]
+def compute_momentum_confirmation(df, direction):
+    """
+    Vérifie la confirmation de momentum (RSI14 / MACD) sur la dernière bougie clôturée.
+    """
+    if df is None or len(df) < 35:
+        return False, {}
 
-    for i in range(2, len(win) - 2):
-        h = float(win["high"].iloc[i])
-        l = float(win["low"].iloc[i])
-        if h >= float(win["high"].iloc[i - 2:i + 3].max()):
-            pools.append({"side": "BSL", "level": h, "tolerance": tol})
-        if l <= float(win["low"].iloc[i - 2:i + 3].min()):
-            pools.append({"side": "SSL", "level": l, "tolerance": tol})
+    close = df["close"].astype(float)
+    delta = close.diff()
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+    avg_gain = gain.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
+    avg_loss = loss.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+    rsi = (100 - (100 / (1 + rs))).iloc[-2]
 
-    return pools
+    ema12 = close.ewm(span=12, adjust=False).mean()
+    ema26 = close.ewm(span=26, adjust=False).mean()
+    macd = ema12 - ema26
+    signal_line = macd.ewm(span=9, adjust=False).mean()
+    hist_prev = float((macd - signal_line).iloc[-3])
+    hist_curr = float((macd - signal_line).iloc[-2])
 
-
-def compute_sl_and_liquidity_targets(symbol, df_m5, direction, entry_price, atr):
-    buf = get_sl_buffer(symbol, atr)
-    pools = extract_m5_liquidity_levels(symbol, df_m5, atr)
-    recent_low = float(df_m5["low"].iloc[-12:-1].min())
-    recent_high = float(df_m5["high"].iloc[-12:-1].max())
-
+    rsi_val = float(rsi) if pd.notna(rsi) else 50.0
     if direction == "BUY":
-        ssl_below = sorted([p["level"] for p in pools if p["side"] == "SSL" and p["level"] < entry_price], reverse=True)
-        liq_sl_anchor = ssl_below[0] if ssl_below else recent_low
-        sl = min(liq_sl_anchor, recent_low) - buf
-        if sl >= entry_price:
-            sl = entry_price - max(atr * 1.2, buf)
-        r_dist = entry_price - sl
-        if r_dist <= 0:
-            return None
+        ok = (rsi_val <= 45.0 or rsi_val >= 50.0) and (hist_curr > hist_prev or macd.iloc[-2] > signal_line.iloc[-2])
+    else:
+        ok = (rsi_val >= 55.0 or rsi_val <= 50.0) and (hist_curr < hist_prev or macd.iloc[-2] < signal_line.iloc[-2])
 
-        tp1_target_r = entry_price + (1.5 * r_dist)
-        tp2_target_r = entry_price + (3.0 * r_dist)
+    return ok, {"rsi14": round(rsi_val, 2), "macd_hist": round(hist_curr, 6)}
 
-        bsl_above = sorted([p["level"] for p in pools if p["side"] == "BSL" and p["level"] > entry_price])
-        near_bsl = [lvl for lvl in bsl_above if lvl >= (entry_price + 1.1 * r_dist)]
-        tp1 = near_bsl[0] if near_bsl else tp1_target_r
 
-        mid_bsl = [lvl for lvl in bsl_above if lvl >= (entry_price + 2.2 * r_dist)]
-        tp2 = mid_bsl[0] if mid_bsl else max(tp2_target_r, tp1 + 1.5 * r_dist)
+def detect_liquidity_sweep(df, direction, lookback=24, sweep_window=SWEEP_LOOKBACK_CANDLES):
+    """
+    Recherche un balayage de liquidité (sweep + réintégration) dans les `sweep_window`
+    dernières bougies clôturées.
+    """
+    if df is None or len(df) < lookback + sweep_window + 2:
+        return False, None
 
-        major_bsl = [lvl for lvl in bsl_above if lvl > tp2]
-        tp3 = max(major_bsl) if major_bsl else max(recent_high, tp2 + 1.5 * r_dist)
+    end_idx = len(df) - 1
+    start_idx = end_idx - sweep_window
+    prior = df.iloc[max(0, start_idx - lookback):start_idx]
+    if prior.empty:
+        return False, None
 
-        return {"sl": sl, "tp1": tp1, "tp2": tp2, "tp3": tp3, "r_distance": r_dist}
+    recent_candles = df.iloc[start_idx:end_idx]
+    if direction == "BUY":
+        liq_level = float(prior["low"].min())
+        for _, c in recent_candles.iterrows():
+            if float(c["low"]) < liq_level and float(c["close"]) > liq_level and float(c["close"]) > float(c["open"]):
+                return True, liq_level
+        return False, None
+    else:
+        liq_level = float(prior["high"].max())
+        for _, c in recent_candles.iterrows():
+            if float(c["high"]) > liq_level and float(c["close"]) < liq_level and float(c["close"]) < float(c["open"]):
+                return True, liq_level
+        return False, None
 
-    bsl_above = sorted([p["level"] for p in pools if p["side"] == "BSL" and p["level"] > entry_price])
-    liq_sl_anchor = bsl_above[0] if bsl_above else recent_high
-    sl = max(liq_sl_anchor, recent_high) + buf
-    if sl <= entry_price:
-        sl = entry_price + max(atr * 1.2, buf)
-    r_dist = sl - entry_price
-    if r_dist <= 0:
+
+def is_setup_timing_valid(direction, current_close, entry_price, tp1_price, max_ratio=MAX_TP1_PROGRESS_RATIO):
+    """
+    Vérifie que l'entrée n'a pas déjà consommé plus de `max_ratio` (30 % par défaut)
+    de la distance entre `entry_price` et `tp1_price`.
+    """
+    total_move = abs(float(tp1_price) - float(entry_price))
+    if total_move <= 0:
+        return False
+    if direction == "BUY":
+        already_moved = float(current_close) - float(entry_price)
+    else:
+        already_moved = float(entry_price) - float(current_close)
+    return (already_moved / total_move) <= max_ratio
+
+
+def evaluate_elliott_fib_liquidity_setup(df_struct, df_trig, symbol):
+    """
+    Évalue les structures d'Elliott (Vague 2 -> Vague 3 et Vague 4 -> Vague 5)
+    selon le profil Fibonacci de l'actif, la prise de liquidité, le momentum
+    et la validité du timing (<= 30 % vers TP1).
+    """
+    if not is_in_killzone_utc() or not is_in_symbol_session_gmt(symbol):
         return None
 
-    tp1_target_r = entry_price - (1.5 * r_dist)
-    tp2_target_r = entry_price - (3.0 * r_dist)
+    profile = get_symbol_profile(symbol)
+    w2_ratios = profile["w2_retracements"]
+    w4_ratios = profile["w4_retracements"]
+    tp1_ext = profile["w3_tp1"]
+    tp2_ext = profile["w3_tp2"]
+    tp3_ext = profile["w3_tp3"]
+    fib_tol = profile["fib_tol"]
 
-    ssl_below = sorted([p["level"] for p in pools if p["side"] == "SSL" and p["level"] < entry_price], reverse=True)
-    near_ssl = [lvl for lvl in ssl_below if lvl <= (entry_price - 1.1 * r_dist)]
-    tp1 = near_ssl[0] if near_ssl else tp1_target_r
+    pivots = detect_zigzag_pivots(df_struct, depth=ZIGZAG_DEPTH, deviation_pct=ZIGZAG_DEVIATION_PCT, atr_mult=ZIGZAG_ATR_MULT)
+    if len(pivots) < 3:
+        return None
 
-    mid_ssl = [lvl for lvl in ssl_below if lvl <= (entry_price - 2.2 * r_dist)]
-    tp2 = mid_ssl[0] if mid_ssl else min(tp2_target_r, tp1 - 1.5 * r_dist)
+    current_close = float(df_trig["close"].iloc[-2])
 
-    major_ssl = [lvl for lvl in ssl_below if lvl < tp2]
-    tp3 = min(major_ssl) if major_ssl else min(recent_low, tp2 - 1.5 * r_dist)
+    # --- CAS A : Armement fin de Vague 2 pour capturer Vague 3 ---
+    p0, p1, p2 = pivots[-3], pivots[-2], pivots[-1]
 
-    return {"sl": sl, "tp1": tp1, "tp2": tp2, "tp3": tp3, "r_distance": r_dist}
+    # BUY: L0 -> H1 -> L2
+    if p0["type"] == "L" and p1["type"] == "H" and p2["type"] == "L":
+        w1_start, w1_top, w2_low = p0["price"], p1["price"], p2["price"]
+        w1_len = w1_top - w1_start
+        if w1_len > 0 and w2_low > w1_start:
+            retr = (w1_top - w2_low) / w1_len
+            if any(near_fib_ratio(retr, r, fib_tol) for r in w2_ratios):
+                swept, liq_lvl = detect_liquidity_sweep(df_trig, "BUY")
+                mom_ok, mom_info = compute_momentum_confirmation(df_trig, "BUY")
+                if swept and mom_ok:
+                    entry = current_close
+                    sl = min(w2_low, float(liq_lvl or w2_low)) - (w1_len * 0.05)
+                    tp1 = w2_low + tp1_ext * w1_len
+                    tp2 = w2_low + tp2_ext * w1_len
+                    tp3 = w2_low + tp3_ext * w1_len
+                    if tp1 > entry > sl and is_setup_timing_valid("BUY", current_close, entry, tp1):
+                        return {
+                            "direction": "BUY",
+                            "pattern": f"ELLIOTT_W2_TO_W3_FIB_{retr:.3f}",
+                            "setup_type": "LIQUIDITE_ELLIOTT_FIB_W3",
+                            "entry_price": entry,
+                            "sl": sl,
+                            "tp1": tp1,
+                            "tp2": tp2,
+                            "tp3": tp3,
+                            "fib_context": {
+                                "wave_target": "W3",
+                                "retracement": round(retr, 4),
+                                "liquidity_swept": liq_lvl,
+                                "momentum": mom_info
+                            }
+                        }
+
+    # SELL: H0 -> L1 -> H2
+    if p0["type"] == "H" and p1["type"] == "L" and p2["type"] == "H":
+        w1_start, w1_bot, w2_high = p0["price"], p1["price"], p2["price"]
+        w1_len = w1_start - w1_bot
+        if w1_len > 0 and w2_high < w1_start:
+            retr = (w2_high - w1_bot) / w1_len
+            if any(near_fib_ratio(retr, r, fib_tol) for r in w2_ratios):
+                swept, liq_lvl = detect_liquidity_sweep(df_trig, "SELL")
+                mom_ok, mom_info = compute_momentum_confirmation(df_trig, "SELL")
+                if swept and mom_ok:
+                    entry = current_close
+                    sl = max(w2_high, float(liq_lvl or w2_high)) + (w1_len * 0.05)
+                    tp1 = w2_high - tp1_ext * w1_len
+                    tp2 = w2_high - tp2_ext * w1_len
+                    tp3 = w2_high - tp3_ext * w1_len
+                    if tp1 < entry < sl and is_setup_timing_valid("SELL", current_close, entry, tp1):
+                        return {
+                            "direction": "SELL",
+                            "pattern": f"ELLIOTT_W2_TO_W3_FIB_{retr:.3f}",
+                            "setup_type": "LIQUIDITE_ELLIOTT_FIB_W3",
+                            "entry_price": entry,
+                            "sl": sl,
+                            "tp1": tp1,
+                            "tp2": tp2,
+                            "tp3": tp3,
+                            "fib_context": {
+                                "wave_target": "W3",
+                                "retracement": round(retr, 4),
+                                "liquidity_swept": liq_lvl,
+                                "momentum": mom_info
+                            }
+                        }
+
+    # --- CAS B : Armement fin de Vague 4 pour capturer Vague 5 ---
+    if len(pivots) >= 5:
+        q0, q1, q2, q3, q4 = pivots[-5], pivots[-4], pivots[-3], pivots[-2], pivots[-1]
+
+        # BUY: L0 -> H1 -> L2 -> H3 -> L4
+        if (
+            q0["type"] == "L" and q1["type"] == "H"
+            and q2["type"] == "L" and q3["type"] == "H" and q4["type"] == "L"
+        ):
+            w1_len = q1["price"] - q0["price"]
+            w3_len = q3["price"] - q2["price"]
+            w4_low = q4["price"]
+            if w1_len > 0 and w3_len >= w1_len and w4_low > q1["price"]:
+                retr4 = (q3["price"] - w4_low) / w3_len
+                if any(near_fib_ratio(retr4, r, fib_tol) for r in w4_ratios):
+                    swept, liq_lvl = detect_liquidity_sweep(df_trig, "BUY")
+                    mom_ok, mom_info = compute_momentum_confirmation(df_trig, "BUY")
+                    if swept and mom_ok:
+                        entry = current_close
+                        sl = min(w4_low, float(liq_lvl or w4_low)) - (w1_len * 0.05)
+                        tp1 = w4_low + 0.618 * w1_len
+                        tp2 = w4_low + 1.00 * w1_len
+                        tp3 = max(q3["price"], w4_low + tp1_ext * w1_len)
+                        if tp1 > entry > sl and is_setup_timing_valid("BUY", current_close, entry, tp1):
+                            return {
+                                "direction": "BUY",
+                                "pattern": f"ELLIOTT_W4_TO_W5_FIB_{retr4:.3f}",
+                                "setup_type": "LIQUIDITE_ELLIOTT_FIB_W5",
+                                "entry_price": entry,
+                                "sl": sl,
+                                "tp1": tp1,
+                                "tp2": tp2,
+                                "tp3": tp3,
+                                "fib_context": {
+                                    "wave_target": "W5",
+                                    "retracement_w4": round(retr4, 4),
+                                    "liquidity_swept": liq_lvl,
+                                    "momentum": mom_info
+                                }
+                            }
+
+        # SELL: H0 -> L1 -> H2 -> L3 -> H4
+        if (
+            q0["type"] == "H" and q1["type"] == "L"
+            and q2["type"] == "H" and q3["type"] == "L" and q4["type"] == "H"
+        ):
+            w1_len = q0["price"] - q1["price"]
+            w3_len = q2["price"] - q3["price"]
+            w4_high = q4["price"]
+            if w1_len > 0 and w3_len >= w1_len and w4_high < q1["price"]:
+                retr4 = (w4_high - q3["price"]) / w3_len
+                if any(near_fib_ratio(retr4, r, fib_tol) for r in w4_ratios):
+                    swept, liq_lvl = detect_liquidity_sweep(df_trig, "SELL")
+                    mom_ok, mom_info = compute_momentum_confirmation(df_trig, "SELL")
+                    if swept and mom_ok:
+                        entry = current_close
+                        sl = max(w4_high, float(liq_lvl or w4_high)) + (w1_len * 0.05)
+                        tp1 = w4_high - 0.618 * w1_len
+                        tp2 = w4_high - 1.00 * w1_len
+                        tp3 = min(q3["price"], w4_high - tp1_ext * w1_len)
+                        if tp1 < entry < sl and is_setup_timing_valid("SELL", current_close, entry, tp1):
+                            return {
+                                "direction": "SELL",
+                                "pattern": f"ELLIOTT_W4_TO_W5_FIB_{retr4:.3f}",
+                                "setup_type": "LIQUIDITE_ELLIOTT_FIB_W5",
+                                "entry_price": entry,
+                                "sl": sl,
+                                "tp1": tp1,
+                                "tp2": tp2,
+                                "tp3": tp3,
+                                "fib_context": {
+                                    "wave_target": "W5",
+                                    "retracement_w4": round(retr4, 4),
+                                    "liquidity_swept": liq_lvl,
+                                    "momentum": mom_info
+                                }
+                            }
+
+    return None
 
 
-def evaluate_m1_choch_then_continuation(df_m1, direction, stage="CHOCH", choch_price=None):
-    if df_m1 is None or len(df_m1) < 12:
-        return stage, choch_price
+# ==========================================
+# CRÉATION & FINALISATION DES SIGNAUX
+# ==========================================
 
-    closed = df_m1.iloc[-2]
-    c_close = float(closed["close"])
-    c_high = float(closed["high"])
-    c_low = float(closed["low"])
+def create_pending_opportunity(symbol, setup, candle_id):
+    opportunities = load_json(OPPORTUNITIES_FILE)
+    now_utc = datetime.now(timezone.utc)
+    expires_at = (now_utc + timedelta(minutes=OPPORTUNITY_TTL_MINUTES)).isoformat()
+    direction = setup["direction"]
+    candidate_id = f"OPP_{direction}_{symbol}_{int(now_utc.timestamp())}"
 
-    win = df_m1.iloc[-10:-2]
-    if win.empty:
-        return stage, choch_price
-
-    swing_high = float(win["high"].max())
-    swing_low = float(win["low"].min())
-
-    if direction == "BUY":
-        if stage == "CHOCH":
-            if c_close > swing_high and c_close > float(closed["open"]):
-                return "CONTINUATION", swing_high
-        elif stage == "CONTINUATION":
-            recent_low_m1 = float(df_m1["low"].iloc[-5:-1].min())
-            break_lvl = max(swing_high, float(choch_price or swing_high))
-            if c_close > break_lvl and recent_low_m1 >= (break_lvl - abs(break_lvl - recent_low_m1) * 1.5) and c_low < c_high:
-                return "CONFIRMED", c_close
-
-    elif direction == "SELL":
-        if stage == "CHOCH":
-            if c_close < swing_low and c_close < float(closed["open"]):
-                return "CONTINUATION", swing_low
-        elif stage == "CONTINUATION":
-            break_lvl = min(swing_low, float(choch_price or swing_low))
-            if c_close < break_lvl and c_low < c_high:
-                return "CONFIRMED", c_close
-
-    return stage, choch_price
+    opportunities[candidate_id] = {
+        "candidate_id": candidate_id,
+        "symbol": symbol,
+        "direction": direction,
+        "pattern": setup["pattern"],
+        "setup_type": setup["setup_type"],
+        "entry_price": setup["entry_price"],
+        "initial_sl": setup["sl"],
+        "current_sl": setup["sl"],
+        "tp1": setup["tp1"],
+        "tp2": setup["tp2"],
+        "tp3": setup["tp3"],
+        "fib_context": setup.get("fib_context", {}),
+        "candle_id": candle_id,
+        "created_at": now_utc.isoformat(),
+        "expires_at": expires_at,
+        "status": "READY"
+    }
+    save_json(OPPORTUNITIES_FILE, opportunities)
+    return candidate_id
 
 
-def emit_mtf_signal(symbol, setup, entry_price, targets, h1_trend, session, now_utc):
+def finalize_pending_opportunity(candidate_id, opportunity):
+    opportunities = load_json(OPPORTUNITIES_FILE)
     active_trades = load_json(TRADES_FILE)
-    if any(str(tr.get("symbol", "")).upper() == symbol for tr in active_trades.values()):
+
+    if candidate_id not in opportunities:
         return False
 
-    sent_at_text = now_utc.strftime("%Y-%m-%d %H:%M:%S UTC")
-    signal_id = f"NOVA-{now_utc.strftime('%y%m%d-%H%M%S')}-{symbol}-{int(time.time() * 1000) % 10000:04d}"
-    direction = setup["direction"]
+    direction = opportunity.get("direction")
+    symbol = opportunity.get("symbol")
+    entry = float(opportunity.get("entry_price"))
+    sl = float(opportunity.get("initial_sl"))
+    tp1 = float(opportunity.get("tp1"))
+    tp2 = float(opportunity.get("tp2"))
+    tp3 = float(opportunity.get("tp3"))
+    pattern = opportunity.get("pattern")
+    setup_type = opportunity.get("setup_type")
 
-    sl = targets["sl"]
-    tp1 = targets["tp1"]
-    tp2 = targets["tp2"]
-    tp3 = targets["tp3"]
+    sent_at = datetime.now(timezone.utc)
+    signal_id = f"NOVA-{sent_at.strftime('%y%m%d-%H%M%S')}-{symbol}-{int(time.time() * 1000) % 10000:04d}"
+    sent_at_text = sent_at.strftime("%Y-%m-%d %H:%M:%S UTC")
 
     active_trades[signal_id] = {
         "signal_id": signal_id,
         "symbol": symbol,
         "direction": direction,
-        "h1_trend": h1_trend,
-        "zone_type": setup["zone_type"],
-        "session": session,
-        "entry_price": entry_price,
+        "entry_price": entry,
         "initial_sl": sl,
         "current_sl": sl,
         "tp1": tp1,
         "tp2": tp2,
         "tp3": tp3,
-        "r_distance": targets["r_distance"],
         "status": "ACTIVE",
-        "created_at": now_utc.isoformat(),
-        "sent_at": sent_at_text
+        "pattern": pattern,
+        "setup_type": setup_type,
+        "fib_context": opportunity.get("fib_context", {}),
+        "created_at": sent_at.isoformat(),
+        "sent_at": sent_at_text,
     }
     save_json(TRADES_FILE, active_trades)
-    mark_symbol_cooldown(symbol, now_utc)
     ensure_trade_history_record(signal_id, active_trades[signal_id])
 
-    icon = "🟢" if direction == "BUY" else "🔴"
-    label = "ACHAT (BUY)" if direction == "BUY" else "VENTE (SELL)"
+    is_buy = direction == "BUY"
+    direction_label = "ACHAT (BUY)" if is_buy else "VENTE (SELL)"
+    direction_icon = "🟢" if is_buy else "🔴"
 
     message = (
-        f"{icon} NOVA TRADE — SIGNAL {label}\n"
+        f"{direction_icon} NOVA TRADE — SIGNAL {direction_label}\n"
         f"━━━━━━━━━━━━━━━━━━\n"
         f"🆔 Signal : {signal_id}\n"
         f"🕐 Envoyé le : {sent_at_text}\n"
-        f"💹 Actif : {symbol} | Exécution : M5\n"
-        f"📈 Tendance H1 : {h1_trend}\n"
-        f"🧭 Zone M15 : {setup['zone_type']}\n"
-        f"🔁 Validation M1 : CHoCH → Continuation\n"
-        f"🌍 Session : {session}\n"
+        f"💹 Actif : {symbol}\n"
+        f"🌊 Stratégie : Liquidité + Elliott + Fibonacci\n"
+        f"🔎 Structure : {pattern}\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"🎯 Entrée : {format_price(symbol, entry_price)}\n"
-        f"🛑 SL (sous/sur liquidité M5) : {format_price(symbol, sl)}\n"
-        f"🥉 TP1 (1.5R) : {format_price(symbol, tp1)}\n"
-        f"🥈 TP2 (2x TP1) : {format_price(symbol, tp2)}\n"
-        f"🥇 TP3 (Liquidité majeure) : {format_price(symbol, tp3)}\n"
-        f"📏 Risque (1R) : {format_pips(calculate_pips(symbol, direction, entry_price, sl))}\n"
-        f"📏 TP1 : {format_pips(calculate_pips(symbol, direction, entry_price, tp1))}\n"
-        f"📏 TP2 : {format_pips(calculate_pips(symbol, direction, entry_price, tp2))}\n"
-        f"📏 TP3 : {format_pips(calculate_pips(symbol, direction, entry_price, tp3))}"
+        f"🎯 Entrée : {format_price(symbol, entry)}\n"
+        f"🛑 Stop-loss (SL) : {format_price(symbol, sl)}\n"
+        f"🥉 TP1 : {format_price(symbol, tp1)}\n"
+        f"🥈 TP2 : {format_price(symbol, tp2)}\n"
+        f"🥇 TP3 : {format_price(symbol, tp3)}\n"
+        f"📏 Risque initial : {format_pips(calculate_pips(symbol, direction, entry, sl))}\n"
+        f"📏 TP1 distance : {format_pips(calculate_pips(symbol, direction, entry, tp1))}\n"
+        f"📏 TP2 distance : {format_pips(calculate_pips(symbol, direction, entry, tp2))}\n"
+        f"📏 TP3 distance : {format_pips(calculate_pips(symbol, direction, entry, tp3))}"
     )
 
-    send_telegram_message(message)
+    if not send_telegram_message(message):
+        logging.error(f"Le signal {signal_id} n'a pas été envoyé sur Telegram.")
+
+    opportunities.pop(candidate_id, None)
+    save_json(OPPORTUNITIES_FILE, opportunities)
     return True
 
 
-def run_mtf_pipeline_for_symbol(symbol):
+def scan_market_structure(symbol):
+    logging.info(f"Analyse Liquidité/Elliott/Fibonacci pour {symbol}...")
+    try:
+        df_struct = fetch_biquote_ohlcv(symbol, timeframe=ELLIOTT_STRUCTURE_TF, count=180)
+        df_trig = fetch_biquote_ohlcv(symbol, timeframe=ELLIOTT_TRIGGER_TF, count=120)
+        if df_struct.empty or df_trig.empty or len(df_struct) < 40 or len(df_trig) < 35:
+            logging.warning(f"Données insuffisantes pour {symbol}.")
+            return
+
+        last_candle = df_trig.iloc[-2]
+        candle_id = f"{symbol}_{ELLIOTT_TRIGGER_TF}_{last_candle['timestamp']}"
+        processed_signals = load_json(SIGNALS_FILE)
+        if candle_id in processed_signals:
+            return
+
+        setup = evaluate_elliott_fib_liquidity_setup(df_struct, df_trig, symbol)
+        if not setup:
+            return
+
+        candidate_id = create_pending_opportunity(symbol, setup, candle_id)
+        processed_signals[candle_id] = candidate_id
+        save_json(SIGNALS_FILE, processed_signals)
+        logging.info(f"Setup {setup['pattern']} détecté pour {symbol}: {candidate_id}")
+    except Exception as e:
+        logging.exception(f"Erreur scan_market_structure {symbol}: {e}")
+
+
+def process_pending_opportunities():
+    opportunities = load_json(OPPORTUNITIES_FILE)
+    if not opportunities:
+        return
+
     now_utc = datetime.now(timezone.utc)
-    if is_symbol_in_cooldown(symbol, now_utc):
-        return
+    to_delete = []
 
-    news_state = get_economic_news_state(now_utc)
-    if news_state["in_blackout"]:
-        return
+    for candidate_id, opportunity in list(opportunities.items()):
+        try:
+            expires_dt = parse_utc_datetime(opportunity.get("expires_at"))
+            if expires_dt is not None and now_utc >= expires_dt:
+                to_delete.append(candidate_id)
+                continue
 
-    df_h1 = fetch_biquote_ohlcv(symbol, timeframe=TREND_TIMEFRAME, count=100)
-    h1_trend = detect_h1_trend(df_h1)
-    if h1_trend == "NEUTRAL":
-        return
+            finalize_pending_opportunity(candidate_id, opportunity)
+            to_delete.append(candidate_id)
+        except Exception as e:
+            logging.exception(f"Erreur traitement opportunité {candidate_id}: {e}")
 
-    df_m15 = fetch_biquote_ohlcv(symbol, timeframe=ZONE_TIMEFRAME, count=120)
-    zones_m15 = extract_m15_key_zones(symbol, df_m15, h1_trend)
-    if not zones_m15:
-        return
+    for cid in to_delete:
+        opportunities.pop(cid, None)
+    save_json(OPPORTUNITIES_FILE, opportunities)
 
-    df_m5 = fetch_biquote_ohlcv(symbol, timeframe=EXECUTION_TIMEFRAME, count=140)
-    if df_m5.empty or len(df_m5) < 30:
-        return
 
-    tr_m5 = pd.concat([
-        df_m5["high"] - df_m5["low"],
-        (df_m5["high"] - df_m5["close"].shift(1)).abs(),
-        (df_m5["low"] - df_m5["close"].shift(1)).abs()
-    ], axis=1).max(axis=1)
-    atr_m5 = float(tr_m5.rolling(14, min_periods=14).mean().iloc[-2] or 0.0)
-    if atr_m5 <= 0:
-        return
-
-    pending_m1 = load_json(M1_SETUPS_FILE)
-    cleaned_pending = {}
-    for k, item in pending_m1.items():
-        created_dt = parse_utc_datetime(item.get("created_at"))
-        if created_dt and (now_utc - created_dt).total_seconds() <= M1_WATCH_TIMEOUT_MINUTES * 60:
-            if item.get("h1_trend") == h1_trend:
-                cleaned_pending[k] = item
-    pending_m1 = cleaned_pending
-
-    for zone in zones_m15[:2]:
-        if zone["direction"] != h1_trend:
-            continue
-        if m5_touches_zone(df_m5, zone):
-            watch_key = f"{symbol}_{zone['zone_id']}_{h1_trend}"
-            if watch_key not in pending_m1:
-                pending_m1[watch_key] = {
-                    "symbol": symbol,
-                    "direction": zone["direction"],
-                    "h1_trend": h1_trend,
-                    "zone_type": zone["zone_type"],
-                    "zone_low": zone["low"],
-                    "zone_high": zone["high"],
-                    "stage": "CHOCH",
-                    "choch_price": None,
-                    "created_at": now_utc.isoformat()
-                }
-
-    save_json(M1_SETUPS_FILE, pending_m1)
-
-    for watch_key in list(pending_m1.keys()):
-        item = pending_m1.get(watch_key)
-        if not item or item.get("symbol") != symbol:
-            continue
-
-        df_m1 = fetch_biquote_ohlcv(symbol, timeframe=CONFIRMATION_TIMEFRAME, count=80)
-        if df_m1.empty or len(df_m1) < 15:
-            continue
-
-        new_stage, ref_price = evaluate_m1_choch_then_continuation(
-            df_m1,
-            direction=item["direction"],
-            stage=item.get("stage", "CHOCH"),
-            choch_price=item.get("choch_price")
-        )
-
-        if new_stage == "CONTINUATION" and item.get("stage") != "CONTINUATION":
-            item["stage"] = "CONTINUATION"
-            item["choch_price"] = ref_price
-            pending_m1[watch_key] = item
-            save_json(M1_SETUPS_FILE, pending_m1)
-
-        elif new_stage == "CONFIRMED":
-            entry_price = float(df_m5["close"].iloc[-2])
-            targets = compute_sl_and_liquidity_targets(symbol, df_m5, item["direction"], entry_price, atr_m5)
-            if targets is not None:
-                session, _ = get_trading_session(now_utc)
-                emitted = emit_mtf_signal(
-                    symbol=symbol,
-                    setup=item,
-                    entry_price=entry_price,
-                    targets=targets,
-                    h1_trend=h1_trend,
-                    session=session,
-                    now_utc=now_utc
-                )
-                if emitted:
-                    pending_m1.pop(watch_key, None)
-                    save_json(M1_SETUPS_FILE, pending_m1)
-
+# ==========================================
+# SUIVI DES TRADES
+# ==========================================
 
 def track_active_trades():
-    logging.info("Thread de suivi des trades actifs démarré.")
+    logging.info("Thread de suivi des trades démarré.")
+
     while True:
         try:
-            check_economic_news_alerts()
             generate_weekly_report()
-
             active_trades = load_json(TRADES_FILE)
             if not active_trades:
                 time.sleep(10)
                 continue
 
-            symbols_in_trades = {str(tr.get("symbol")).upper() for tr in active_trades.values() if tr.get("symbol")}
+            symbols_in_trades = {t.get("symbol") for t in active_trades.values() if t.get("symbol")}
             prices = {sym: fetch_biquote_live_price(sym) for sym in symbols_in_trades}
             trades_to_delete = []
 
             for t_id, trade in list(active_trades.items()):
-                symbol = str(trade.get("symbol", "")).upper()
-                current_price = prices.get(symbol)
-                if not symbol or current_price is None:
-                    continue
-
-                direction = trade["direction"]
-                entry = float(trade["entry_price"])
-                current_sl = float(trade["current_sl"])
-                tp1 = float(trade["tp1"])
-                tp2 = float(trade["tp2"])
-                tp3 = float(trade["tp3"])
-                status = trade.get("status", "ACTIVE")
-
-                if direction == "BUY":
-                    if current_price <= current_sl:
-                        stop_pips = calculate_pips(symbol, direction, entry, current_sl)
-                        if abs(stop_pips) < 0.005:
-                            label, icon, stop_pips = "Trade clôturé à break-even (BE)", "⚖️", 0.0
-                        elif stop_pips > 0:
-                            label, icon = "Stop de protection bénéficiaire touché", "🔒"
-                        else:
-                            label, icon = "Stop-loss touché", "❌"
-                        send_telegram_message(
-                            f"{icon} *{label}* sur {symbol}.\n"
-                            f"Prix : {format_price(symbol, current_sl)} | 💹 {format_pips(stop_pips)}"
-                        )
-                        close_trade_in_history(t_id, "SL", current_sl)
-                        trades_to_delete.append(t_id)
+                try:
+                    symbol = trade.get("symbol")
+                    current_price = prices.get(symbol)
+                    if not symbol or current_price is None:
                         continue
 
-                    if current_price >= tp1 and status == "ACTIVE":
-                        trade["status"] = "TP1_HIT"
-                        trade["current_sl"] = entry
-                        record_trade_event(t_id, "TP1_HIT", tp1)
-                        record_trade_event(t_id, "BREAK_EVEN", entry)
-                        send_telegram_message(
-                            f"🎯 *TP1 Atteint* sur {symbol} ({format_price(symbol, tp1)}) !\n"
-                            f"📈 {format_pips(calculate_pips(symbol, direction, entry, tp1))} | 🛡️ SL au Break-Even."
-                        )
+                    direction = trade["direction"]
+                    entry = float(trade["entry_price"])
+                    current_sl = float(trade["current_sl"])
+                    tp1 = float(trade["tp1"])
+                    tp2 = float(trade["tp2"])
+                    tp3 = float(trade["tp3"])
+                    status = trade.get("status", "ACTIVE")
 
-                    elif current_price >= tp2 and status == "TP1_HIT":
-                        trade["status"] = "TP2_HIT"
-                        trade["current_sl"] = tp1
-                        record_trade_event(t_id, "TP2_HIT", tp2)
-                        send_telegram_message(
-                            f"🎯🎯 *TP2 Atteint* sur {symbol} ({format_price(symbol, tp2)}) !\n"
-                            f"📈 {format_pips(calculate_pips(symbol, direction, entry, tp2))} | 🔒 SL au niveau TP1."
-                        )
+                    if direction == "BUY":
+                        if current_price <= current_sl:
+                            stop_pips = calculate_pips(symbol, direction, entry, current_sl)
+                            if abs(stop_pips) < 0.005:
+                                close_label, close_icon, stop_pips = "Trade clôturé à break-even (BE)", "⚖️", 0.0
+                            elif stop_pips > 0:
+                                close_label, close_icon = "Stop de protection bénéficiaire touché", "🔒"
+                            else:
+                                close_label, close_icon = "Stop-loss touché", "❌"
 
-                    elif current_price >= tp3:
-                        record_trade_event(t_id, "TP3_HIT", tp3)
-                        close_trade_in_history(t_id, "TP3", current_price)
-                        send_telegram_message(
-                            f"🏆 *TP3 Atteint* sur {symbol} ({format_price(symbol, tp3)}) !\n"
-                            f"💰 {format_pips(calculate_pips(symbol, direction, entry, current_price))}"
-                        )
-                        trades_to_delete.append(t_id)
-                        continue
+                            send_telegram_message(
+                                f"{close_icon} *{close_label}* sur {symbol}.\n"
+                                f"Prix de clôture estimé : {format_price(symbol, current_sl)}.\n"
+                                f"💹 Résultat : {format_pips(stop_pips)}"
+                            )
+                            close_trade_in_history(t_id, "SL", current_sl)
+                            trades_to_delete.append(t_id)
 
-                elif direction == "SELL":
-                    if current_price >= current_sl:
-                        stop_pips = calculate_pips(symbol, direction, entry, current_sl)
-                        if abs(stop_pips) < 0.005:
-                            label, icon, stop_pips = "Trade clôturé à break-even (BE)", "⚖️", 0.0
-                        elif stop_pips > 0:
-                            label, icon = "Stop de protection bénéficiaire touché", "🔒"
-                        else:
-                            label, icon = "Stop-loss touché", "❌"
-                        send_telegram_message(
-                            f"{icon} *{label}* sur {symbol}.\n"
-                            f"Prix : {format_price(symbol, current_sl)} | 💹 {format_pips(stop_pips)}"
-                        )
-                        close_trade_in_history(t_id, "SL", current_sl)
-                        trades_to_delete.append(t_id)
-                        continue
+                        elif current_price >= tp1 and status == "ACTIVE":
+                            trade["status"] = "TP1_HIT"
+                            trade["current_sl"] = entry
+                            record_trade_event(t_id, "TP1_HIT", tp1)
+                            record_trade_event(t_id, "BREAK_EVEN", entry)
+                            send_telegram_message(
+                                f"🎯 *TP1 Atteint* sur {symbol} ({format_price(symbol, tp1)}) !\n"
+                                f"📈 Distance depuis l'entrée : {format_pips(calculate_pips(symbol, direction, entry, tp1))}\n"
+                                f"🛡️ SL déplacé au Break-Even."
+                            )
 
-                    if current_price <= tp1 and status == "ACTIVE":
-                        trade["status"] = "TP1_HIT"
-                        trade["current_sl"] = entry
-                        record_trade_event(t_id, "TP1_HIT", tp1)
-                        record_trade_event(t_id, "BREAK_EVEN", entry)
-                        send_telegram_message(
-                            f"🎯 *TP1 Atteint* (Short) sur {symbol} ({format_price(symbol, tp1)}) !\n"
-                            f"📈 {format_pips(calculate_pips(symbol, direction, entry, tp1))} | 🛡️ SL au Break-Even."
-                        )
+                        elif current_price >= tp2 and status == "TP1_HIT":
+                            trade["status"] = "TP2_HIT"
+                            trade["current_sl"] = tp1
+                            record_trade_event(t_id, "TP2_HIT", tp2)
+                            send_telegram_message(
+                                f"🎯🎯 *TP2 Atteint* sur {symbol} ({format_price(symbol, tp2)}) !\n"
+                                f"📈 Distance depuis l'entrée : {format_pips(calculate_pips(symbol, direction, entry, tp2))}\n"
+                                f"🔒 SL déplacé au niveau du TP1."
+                            )
 
-                    elif current_price <= tp2 and status == "TP1_HIT":
-                        trade["status"] = "TP2_HIT"
-                        trade["current_sl"] = tp1
-                        record_trade_event(t_id, "TP2_HIT", tp2)
-                        send_telegram_message(
-                            f"🎯🎯 *TP2 Atteint* (Short) sur {symbol} ({format_price(symbol, tp2)}) !\n"
-                            f"📈 {format_pips(calculate_pips(symbol, direction, entry, tp2))} | 🔒 SL au niveau TP1."
-                        )
+                        elif current_price >= tp3:
+                            record_trade_event(t_id, "TP3_HIT", tp3)
+                            close_trade_in_history(t_id, "TP3", current_price)
+                            send_telegram_message(
+                                f"🏆 *TP3 Atteint* sur {symbol} ({format_price(symbol, tp3)}).\n"
+                                f"💰 Résultat : {format_pips(calculate_pips(symbol, direction, entry, current_price))}\n"
+                                f"Trade terminé."
+                            )
+                            trades_to_delete.append(t_id)
 
-                    elif current_price <= tp3:
-                        record_trade_event(t_id, "TP3_HIT", tp3)
-                        close_trade_in_history(t_id, "TP3", current_price)
-                        send_telegram_message(
-                            f"🏆 *TP3 Atteint* sur {symbol} ({format_price(symbol, tp3)}) !\n"
-                            f"💰 {format_pips(calculate_pips(symbol, direction, entry, current_price))}"
-                        )
-                        trades_to_delete.append(t_id)
-                        continue
+                    elif direction == "SELL":
+                        if current_price >= current_sl:
+                            stop_pips = calculate_pips(symbol, direction, entry, current_sl)
+                            if abs(stop_pips) < 0.005:
+                                close_label, close_icon, stop_pips = "Trade clôturé à break-even (BE)", "⚖️", 0.0
+                            elif stop_pips > 0:
+                                close_label, close_icon = "Stop de protection bénéficiaire touché", "🔒"
+                            else:
+                                close_label, close_icon = "Stop-loss touché", "❌"
+
+                            send_telegram_message(
+                                f"{close_icon} *{close_label}* sur {symbol}.\n"
+                                f"Prix de clôture estimé : {format_price(symbol, current_sl)}.\n"
+                                f"💹 Résultat : {format_pips(stop_pips)}"
+                            )
+                            close_trade_in_history(t_id, "SL", current_sl)
+                            trades_to_delete.append(t_id)
+
+                        elif current_price <= tp1 and status == "ACTIVE":
+                            trade["status"] = "TP1_HIT"
+                            trade["current_sl"] = entry
+                            record_trade_event(t_id, "TP1_HIT", tp1)
+                            record_trade_event(t_id, "BREAK_EVEN", entry)
+                            send_telegram_message(
+                                f"🎯 *TP1 Atteint* (Short) sur {symbol} ({format_price(symbol, tp1)}) !\n"
+                                f"📈 Distance depuis l'entrée : {format_pips(calculate_pips(symbol, direction, entry, tp1))}\n"
+                                f"🛡️ SL déplacé au Break-Even."
+                            )
+
+                        elif current_price <= tp2 and status == "TP1_HIT":
+                            trade["status"] = "TP2_HIT"
+                            trade["current_sl"] = tp1
+                            record_trade_event(t_id, "TP2_HIT", tp2)
+                            send_telegram_message(
+                                f"🎯🎯 *TP2 Atteint* (Short) sur {symbol} ({format_price(symbol, tp2)}) !\n"
+                                f"📈 Distance depuis l'entrée : {format_pips(calculate_pips(symbol, direction, entry, tp2))}\n"
+                                f"🔒 SL déplacé au niveau du TP1."
+                            )
+
+                        elif current_price <= tp3:
+                            record_trade_event(t_id, "TP3_HIT", tp3)
+                            close_trade_in_history(t_id, "TP3", current_price)
+                            send_telegram_message(
+                                f"🏆 *TP3 Atteint* sur {symbol} ({format_price(symbol, tp3)}).\n"
+                                f"💰 Résultat : {format_pips(calculate_pips(symbol, direction, entry, current_price))}\n"
+                                f"Trade terminé."
+                            )
+                            trades_to_delete.append(t_id)
+
+                except Exception as e:
+                    logging.error(f"Erreur traitement trade {t_id}: {e}")
 
             for t_id in trades_to_delete:
                 active_trades.pop(t_id, None)
             save_json(TRADES_FILE, active_trades)
-
         except Exception as e:
-            logging.exception(f"Erreur suivi temps réel : {e}")
+            logging.exception(f"Erreur dans le suivi temps réel : {e}")
+
         time.sleep(10)
 
 
+# ==========================================
+# PLANIFICATEUR MULTI-TIMEFRAME (UTC)
+# ==========================================
+
 def main_scheduler():
-    logging.info("Scheduler MTF (H1 -> M15 -> M5 -> M1 -> M5) démarré.")
-    last_tick_key = None
+    logging.info("Thread scheduler Liquidité/Elliott/Fibonacci démarré (UTC).")
+    last_slot = None
 
     while True:
         try:
             now = datetime.now(timezone.utc)
-            tick_key = now.strftime("%Y-%m-%d %H:%M")
+            slot = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
 
-            if now.second >= 4 and tick_key != last_tick_key:
+            if now.second >= 5 and slot != last_slot:
                 for symbol in SYMBOLS:
-                    try:
-                        run_mtf_pipeline_for_symbol(symbol)
-                    except Exception as e:
-                        logging.exception(f"Erreur pipeline {symbol}: {e}")
-                last_tick_key = tick_key
+                    scan_market_structure(symbol)
+                process_pending_opportunities()
+                last_slot = slot
 
             time.sleep(1)
         except Exception as e:
             logging.exception(f"Erreur scheduler : {e}")
-            time.sleep(5)
+            time.sleep(10)
 
 
 # ==========================================
-# ROUTES WEB : INSCRIPTION, CONNEXION & ESPACE MEMBRE
+# FLASK
 # ==========================================
 
-@app.route("/", methods=["GET"])
-def index():
-    if get_current_user():
-        return redirect(url_for("dashboard"))
-    ref_param = (request.args.get("ref") or "").strip().upper()
-    return render_template("index.html", telegram_group_link=TELEGRAM_GROUP_LINK, ref_prefill=ref_param)
-
-
-@app.route("/auth/register", methods=["POST"])
-def register():
-    email = (request.form.get("email") or "").strip().lower()
-    phone = normalize_phone(request.form.get("phone") or "")
-    pin = (request.form.get("pin") or "").strip()
-    referral_input = (request.form.get("referral_code") or "").strip().upper()
-
-    if not email or "@" not in email:
-        return render_template(
-            "index.html",
-            error="Veuillez renseigner une adresse Gmail valide.",
-            telegram_group_link=TELEGRAM_GROUP_LINK,
-            ref_prefill=referral_input,
-            active_tab="register"
-        )
-
-    if len(re.sub(r"\D", "", phone)) < 7:
-        return render_template(
-            "index.html",
-            error="Veuillez renseigner un numéro de téléphone valide.",
-            telegram_group_link=TELEGRAM_GROUP_LINK,
-            ref_prefill=referral_input,
-            active_tab="register"
-        )
-
-    if not is_valid_pin4(pin):
-        return render_template(
-            "index.html",
-            error="Le code doit contenir exactement 4 chiffres (ex: 1234).",
-            telegram_group_link=TELEGRAM_GROUP_LINK,
-            ref_prefill=referral_input,
-            active_tab="register"
-        )
-
-    if User.query.filter_by(email=email).first():
-        return render_template(
-            "index.html",
-            error="Ce Gmail est déjà inscrit. Connectez-vous directement.",
-            telegram_group_link=TELEGRAM_GROUP_LINK,
-            ref_prefill=referral_input,
-            active_tab="login"
-        )
-
-    if User.query.filter_by(phone=phone).first():
-        return render_template(
-            "index.html",
-            error="Ce numéro de téléphone est déjà associé à un compte.",
-            telegram_group_link=TELEGRAM_GROUP_LINK,
-            ref_prefill=referral_input,
-            active_tab="login"
-        )
-
-    valid_referrer = None
-    if referral_input:
-        referrer_user = User.query.filter_by(referral_code=referral_input).first()
-        if referrer_user:
-            valid_referrer = referrer_user.referral_code
-
-    new_user = User(
-        email=email,
-        phone=phone,
-        pin_hash=generate_password_hash(pin),
-        referral_code=generate_unique_referral_code(),
-        referred_by=valid_referrer
-    )
-    db.session.add(new_user)
-    db.session.commit()
-
-    session.clear()
-    session["user_id"] = new_user.id
-    session["just_registered"] = True
-    return redirect(url_for("dashboard"))
-
-
-@app.route("/auth/login", methods=["POST"])
-def login():
-    identifier = (request.form.get("identifier") or "").strip()
-    pin = (request.form.get("pin") or "").strip()
-
-    if not identifier or not is_valid_pin4(pin):
-        return render_template(
-            "index.html",
-            error="Renseignez votre Gmail ou numéro de téléphone et votre code à 4 chiffres.",
-            telegram_group_link=TELEGRAM_GROUP_LINK,
-            ref_prefill="",
-            active_tab="login"
-        )
-
-    if "@" in identifier:
-        user = User.query.filter_by(email=identifier.lower()).first()
-    else:
-        user = User.query.filter_by(phone=normalize_phone(identifier)).first()
-
-    if not user or not check_password_hash(user.pin_hash, pin):
-        return render_template(
-            "index.html",
-            error="Identifiants ou code à 4 chiffres incorrects.",
-            telegram_group_link=TELEGRAM_GROUP_LINK,
-            ref_prefill="",
-            active_tab="login"
-        )
-
-    session.clear()
-    session["user_id"] = user.id
-    return redirect(url_for("dashboard"))
-
-
-@app.route("/auth/logout", methods=["POST"])
-def logout():
-    session.clear()
-    return redirect(url_for("index"))
-
-
-@app.route("/dashboard", methods=["GET"])
-def dashboard():
-    user = get_current_user()
-    if not user:
-        return redirect(url_for("index"))
-
-    just_registered = bool(session.pop("just_registered", False))
-    referrals_count = User.query.filter_by(referred_by=user.referral_code).count()
-    return render_template(
-        "dashboard.html",
-        user=user,
-        referrals_count=referrals_count,
-        just_registered=just_registered,
-        telegram_group_link=TELEGRAM_GROUP_LINK
-    )
-
-
-@app.route("/api/signals-feed", methods=["GET"])
-def api_signals_feed():
-    if not get_current_user():
-        return jsonify({"error": "Non authentifié"}), 401
-
-    active_trades = load_json(TRADES_FILE)
-    history = load_json(TRADE_HISTORY_FILE)
-    stats = get_statistics()
-    now_utc = datetime.now(timezone.utc)
-
-    live_active = []
-    for t_id, tr in active_trades.items():
-        symbol = str(tr.get("symbol", "")).upper()
-        live_price = fetch_biquote_live_price(symbol)
-        entry = float(tr.get("entry_price", 0))
-        direction = tr.get("direction", "BUY")
-        floating_pips = (
-            calculate_pips(symbol, direction, entry, live_price)
-            if live_price is not None
-            else 0.0
-        )
-        live_active.append({
-            "signal_id": t_id,
-            "symbol": symbol,
-            "direction": direction,
-            "h1_trend": tr.get("h1_trend", ""),
-            "zone_type": tr.get("zone_type", ""),
-            "session": tr.get("session", ""),
-            "entry_price": format_price(symbol, entry),
-            "live_price": format_price(symbol, live_price) if live_price is not None else "—",
-            "sl": format_price(symbol, tr.get("current_sl", 0)),
-            "tp1": format_price(symbol, tr.get("tp1", 0)),
-            "tp2": format_price(symbol, tr.get("tp2", 0)),
-            "tp3": format_price(symbol, tr.get("tp3", 0)),
-            "floating_pips": f"{floating_pips:+.2f}",
-            "status": tr.get("status", "ACTIVE"),
-            "sent_at": tr.get("sent_at", "")
-        })
-
-    all_signals = sorted(
-        history.values(),
-        key=lambda item: item.get("created_at", ""),
-        reverse=True
-    )[:30]
-
-    formatted_history = []
-    for item in all_signals:
-        sym = str(item.get("symbol", "")).upper()
-        formatted_history.append({
-            "signal_id": item.get("trade_id"),
-            "symbol": sym,
-            "direction": item.get("direction"),
-            "zone_type": item.get("zone_type") or "—",
-            "entry_price": format_price(sym, item.get("entry_price", 0)),
-            "sl": format_price(sym, item.get("initial_sl", 0)),
-            "tp1": format_price(sym, item.get("tp1", 0)),
-            "tp2": format_price(sym, item.get("tp2", 0)),
-            "tp3": format_price(sym, item.get("tp3", 0)),
-            "status": item.get("status"),
-            "result": item.get("result") or item.get("status"),
-            "pips_result": item.get("pips_result"),
-            "created_at": item.get("created_at")
-        })
-
-    return jsonify({
-        "symbols": SYMBOLS,
-        "pipeline": "H1 → M15 → M5 → M1(CHoCH + Continuation) → M5",
-        "active_signals": live_active,
-        "signals_history": formatted_history,
-        "statistics": stats,
-        "updated_at": now_utc.strftime("%Y-%m-%d %H:%M:%S UTC")
-    })
-
-
-@app.route("/health", methods=["GET"])
-def health_check():
-    return {
-        "status": "healthy",
-        "provider": "biquote",
-        "symbols": SYMBOLS,
-        "telegram_diffusion_configured": telegram_is_configured(),
-        "timestamp": datetime.now(timezone.utc).isoformat()
-    }, 200
-
-
-with app.app_context():
-    db.create_all()
+app = Flask(__name__)
 
 
 def start_trading_threads():
@@ -1512,8 +1632,27 @@ def start_trading_threads():
         if _threads_started:
             return
         _threads_started = True
+
         threading.Thread(target=track_active_trades, name="trade-tracker", daemon=True).start()
-        threading.Thread(target=main_scheduler, name="mtf-scheduler", daemon=True).start()
+        threading.Thread(target=main_scheduler, name="market-scheduler", daemon=True).start()
+        threading.Thread(target=telegram_polling_loop, name="telegram-controller", daemon=True).start()
+        logging.info("Threads de trading et Telegram démarrés.")
+
+
+@app.route("/")
+@app.route("/health")
+def health_check():
+    return {
+        "status": "healthy",
+        "provider": "biquote",
+        "symbols": SYMBOLS,
+        "telegram_configured": telegram_is_configured(),
+        "strategy": "liquidity_elliott_fibonacci",
+        "structure_tf": ELLIOTT_STRUCTURE_TF,
+        "trigger_tf": ELLIOTT_TRIGGER_TF,
+        "enforce_session_windows": ENFORCE_SESSION_WINDOWS,
+        "timestamp": datetime.now(timezone.utc).isoformat()
+    }, 200
 
 
 start_trading_threads()
