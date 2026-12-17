@@ -43,9 +43,12 @@ SYMBOLS = [
     "GBPUSD"
 ]
 
-# Paramètres stratégie Liquidité + Elliott + Fibonacci
+# Paramètres stratégie Liquidité + Elliott + Fibonacci (H1 -> M15 -> M5)
 ELLIOTT_STRUCTURE_TF = os.environ.get("ELLIOTT_STRUCTURE_TF", "1h").strip()
-ELLIOTT_TRIGGER_TF = os.environ.get("ELLIOTT_TRIGGER_TF", "15m").strip()
+ELLIOTT_CONFIRM_TF = os.environ.get("ELLIOTT_CONFIRM_TF", "15m").strip()
+ELLIOTT_TRIGGER_TF = os.environ.get("ELLIOTT_TRIGGER_TF", "5m").strip()
+USE_M15_FILTER = os.environ.get("USE_M15_FILTER", "true").strip().lower() == "true"
+
 ZIGZAG_DEPTH = int(os.environ.get("ZIGZAG_DEPTH", "12"))
 ZIGZAG_DEVIATION_PCT = float(os.environ.get("ZIGZAG_DEVIATION_PCT", "0.35"))
 ZIGZAG_ATR_MULT = float(os.environ.get("ZIGZAG_ATR_MULT", "1.5"))
@@ -93,6 +96,14 @@ SYMBOL_PROFILES = {
         "fib_tol": 0.030,
         "sessions_gmt": [(13, 18)],
     },
+}
+
+# Surcharges spécifiques lorsque l'exécution est réglée sur M5
+M5_OVERRIDE_PROFILES = {
+    "EURUSD": {"w2_retracements": (0.618, 0.786), "fib_tol": 0.025},
+    "GBPUSD": {"w2_retracements": (0.786,), "fib_tol": 0.030},
+    "XAUUSD": {"w2_retracements": (0.618, 0.786), "fib_tol": 0.030},
+    "BTCUSD": {"w2_retracements": (0.50, 0.618), "fib_tol": 0.030},
 }
 
 DEFAULT_SYMBOL_PROFILE = {
@@ -144,8 +155,17 @@ def format_price(symbol, value):
     return f"{num:.{digits}f}"
 
 
+def is_m5_trigger_tf(tf=ELLIOTT_TRIGGER_TF):
+    return str(tf or "").strip().lower() in ("5m", "m5")
+
+
 def get_symbol_profile(symbol):
-    return SYMBOL_PROFILES.get(str(symbol or "").upper(), DEFAULT_SYMBOL_PROFILE)
+    base = dict(SYMBOL_PROFILES.get(str(symbol or "").upper(), DEFAULT_SYMBOL_PROFILE))
+    if is_m5_trigger_tf():
+        override = M5_OVERRIDE_PROFILES.get(str(symbol or "").upper())
+        if override:
+            base.update(override)
+    return base
 
 
 # ==========================================
@@ -409,6 +429,7 @@ def get_watched_pairs_message():
     lines.extend([
         "",
         f"Structure : {ELLIOTT_STRUCTURE_TF.upper()}",
+        f"Pont intermédiaire : {ELLIOTT_CONFIRM_TF.upper()} ({'actif' if USE_M15_FILTER else 'inactif'})",
         f"Déclenchement : {ELLIOTT_TRIGGER_TF.upper()}",
         "Stratégie : Liquidité + Vagues d'Elliott + Fibonacci",
         "Momentum : RSI14 / MACD"
@@ -431,7 +452,7 @@ def get_bot_status_message():
         f"📊 Signaux actifs : {len(active_trades)}",
         f"📈 Paires surveillées : {len(SYMBOLS)}",
         "",
-        "🌊 Stratégie : Liquidité + Elliott + Fibonacci",
+        f"🌊 Stratégie : {ELLIOTT_STRUCTURE_TF.upper()} → {ELLIOTT_CONFIRM_TF.upper()} → {ELLIOTT_TRIGGER_TF.upper()}",
         "📐 Profils Fibonacci calibrés par actif + Prise de liquidité + RSI14/MACD",
         ""
     ]
@@ -1104,6 +1125,48 @@ def detect_liquidity_sweep(df, direction, lookback=24, sweep_window=SWEEP_LOOKBA
         return False, None
 
 
+def has_m5_structure_break(df_trig, direction):
+    """
+    Vérifie qu'une bougie clôturée récente sur M5 a cassé le dernier petit
+    sommet (BUY) ou creux (SELL) local après le repli.
+    """
+    if df_trig is None or len(df_trig) < 8:
+        return False
+
+    closed = df_trig.iloc[-2]
+    prior = df_trig.iloc[-7:-2]
+    c_close = float(closed["close"])
+    c_open = float(closed["open"])
+
+    if direction == "BUY":
+        local_high = float(prior["high"].max())
+        return c_close > local_high and c_close > c_open
+    else:
+        local_low = float(prior["low"].min())
+        return c_close < local_low and c_close < c_open
+
+
+def m15_aligns_with_direction(df_m15, direction):
+    """
+    Pont intermédiaire (Règle des 3 écrans H1 -> M15 -> M5) : vérifie l'alignement
+    de tendance sur M15 (EMA20 vs EMA50) pour filtrer le bruit de scalping M5.
+    """
+    if not USE_M15_FILTER:
+        return True
+    if df_m15 is None or len(df_m15) < 55:
+        return False
+
+    close = df_m15["close"].astype(float)
+    ema20 = float(close.ewm(span=20, adjust=False).mean().iloc[-2])
+    ema50 = float(close.ewm(span=50, adjust=False).mean().iloc[-2])
+    last_close = float(close.iloc[-2])
+
+    if direction == "BUY":
+        return ema20 >= ema50 and last_close >= ema50
+    else:
+        return ema20 <= ema50 and last_close <= ema50
+
+
 def is_setup_timing_valid(direction, current_close, entry_price, tp1_price, max_ratio=MAX_TP1_PROGRESS_RATIO):
     """
     Vérifie que l'entrée n'a pas déjà consommé plus de `max_ratio` (30 % par défaut)
@@ -1119,11 +1182,38 @@ def is_setup_timing_valid(direction, current_close, entry_price, tp1_price, max_
     return (already_moved / total_move) <= max_ratio
 
 
-def evaluate_elliott_fib_liquidity_setup(df_struct, df_trig, symbol):
+def confirm_trigger_conditions(df_trig, df_m15, direction):
+    """
+    Valide la prise de liquidité, l'alignement M15 (en mode 3 écrans),
+    la cassure de structure locale si exécution M5 et le momentum RSI14/MACD.
+    """
+    swept, liq_lvl = detect_liquidity_sweep(df_trig, direction)
+    if not swept:
+        return False, {}
+
+    if is_m5_trigger_tf():
+        if not m15_aligns_with_direction(df_m15, direction):
+            return False, {}
+        if not has_m5_structure_break(df_trig, direction):
+            return False, {}
+
+    mom_ok, mom_info = compute_momentum_confirmation(df_trig, direction)
+    if not mom_ok:
+        return False, {}
+
+    return True, {
+        "liquidity_swept": liq_lvl,
+        "momentum": mom_info,
+        "m15_filter_used": USE_M15_FILTER if is_m5_trigger_tf() else False,
+        "m5_bos_used": is_m5_trigger_tf()
+    }
+
+
+def evaluate_elliott_fib_liquidity_setup(df_struct, df_trig, symbol, df_m15=None):
     """
     Évalue les structures d'Elliott (Vague 2 -> Vague 3 et Vague 4 -> Vague 5)
-    selon le profil Fibonacci de l'actif, la prise de liquidité, le momentum
-    et la validité du timing (<= 30 % vers TP1).
+    selon le profil Fibonacci de l'actif, la routine H1 -> M15 -> M5,
+    la prise de liquidité, le momentum et la validité du timing (<= 30 % vers TP1).
     """
     if not is_in_killzone_utc() or not is_in_symbol_session_gmt(symbol):
         return None
@@ -1152,9 +1242,9 @@ def evaluate_elliott_fib_liquidity_setup(df_struct, df_trig, symbol):
         if w1_len > 0 and w2_low > w1_start:
             retr = (w1_top - w2_low) / w1_len
             if any(near_fib_ratio(retr, r, fib_tol) for r in w2_ratios):
-                swept, liq_lvl = detect_liquidity_sweep(df_trig, "BUY")
-                mom_ok, mom_info = compute_momentum_confirmation(df_trig, "BUY")
-                if swept and mom_ok:
+                trig_ok, trig_info = confirm_trigger_conditions(df_trig, df_m15, "BUY")
+                if trig_ok:
+                    liq_lvl = trig_info.get("liquidity_swept")
                     entry = current_close
                     sl = min(w2_low, float(liq_lvl or w2_low)) - (w1_len * 0.05)
                     tp1 = w2_low + tp1_ext * w1_len
@@ -1173,8 +1263,7 @@ def evaluate_elliott_fib_liquidity_setup(df_struct, df_trig, symbol):
                             "fib_context": {
                                 "wave_target": "W3",
                                 "retracement": round(retr, 4),
-                                "liquidity_swept": liq_lvl,
-                                "momentum": mom_info
+                                **trig_info
                             }
                         }
 
@@ -1185,9 +1274,9 @@ def evaluate_elliott_fib_liquidity_setup(df_struct, df_trig, symbol):
         if w1_len > 0 and w2_high < w1_start:
             retr = (w2_high - w1_bot) / w1_len
             if any(near_fib_ratio(retr, r, fib_tol) for r in w2_ratios):
-                swept, liq_lvl = detect_liquidity_sweep(df_trig, "SELL")
-                mom_ok, mom_info = compute_momentum_confirmation(df_trig, "SELL")
-                if swept and mom_ok:
+                trig_ok, trig_info = confirm_trigger_conditions(df_trig, df_m15, "SELL")
+                if trig_ok:
+                    liq_lvl = trig_info.get("liquidity_swept")
                     entry = current_close
                     sl = max(w2_high, float(liq_lvl or w2_high)) + (w1_len * 0.05)
                     tp1 = w2_high - tp1_ext * w1_len
@@ -1206,8 +1295,7 @@ def evaluate_elliott_fib_liquidity_setup(df_struct, df_trig, symbol):
                             "fib_context": {
                                 "wave_target": "W3",
                                 "retracement": round(retr, 4),
-                                "liquidity_swept": liq_lvl,
-                                "momentum": mom_info
+                                **trig_info
                             }
                         }
 
@@ -1226,9 +1314,9 @@ def evaluate_elliott_fib_liquidity_setup(df_struct, df_trig, symbol):
             if w1_len > 0 and w3_len >= w1_len and w4_low > q1["price"]:
                 retr4 = (q3["price"] - w4_low) / w3_len
                 if any(near_fib_ratio(retr4, r, fib_tol) for r in w4_ratios):
-                    swept, liq_lvl = detect_liquidity_sweep(df_trig, "BUY")
-                    mom_ok, mom_info = compute_momentum_confirmation(df_trig, "BUY")
-                    if swept and mom_ok:
+                    trig_ok, trig_info = confirm_trigger_conditions(df_trig, df_m15, "BUY")
+                    if trig_ok:
+                        liq_lvl = trig_info.get("liquidity_swept")
                         entry = current_close
                         sl = min(w4_low, float(liq_lvl or w4_low)) - (w1_len * 0.05)
                         tp1 = w4_low + 0.618 * w1_len
@@ -1247,8 +1335,7 @@ def evaluate_elliott_fib_liquidity_setup(df_struct, df_trig, symbol):
                                 "fib_context": {
                                     "wave_target": "W5",
                                     "retracement_w4": round(retr4, 4),
-                                    "liquidity_swept": liq_lvl,
-                                    "momentum": mom_info
+                                    **trig_info
                                 }
                             }
 
@@ -1263,9 +1350,9 @@ def evaluate_elliott_fib_liquidity_setup(df_struct, df_trig, symbol):
             if w1_len > 0 and w3_len >= w1_len and w4_high < q1["price"]:
                 retr4 = (w4_high - q3["price"]) / w3_len
                 if any(near_fib_ratio(retr4, r, fib_tol) for r in w4_ratios):
-                    swept, liq_lvl = detect_liquidity_sweep(df_trig, "SELL")
-                    mom_ok, mom_info = compute_momentum_confirmation(df_trig, "SELL")
-                    if swept and mom_ok:
+                    trig_ok, trig_info = confirm_trigger_conditions(df_trig, df_m15, "SELL")
+                    if trig_ok:
+                        liq_lvl = trig_info.get("liquidity_swept")
                         entry = current_close
                         sl = max(w4_high, float(liq_lvl or w4_high)) + (w1_len * 0.05)
                         tp1 = w4_high - 0.618 * w1_len
@@ -1284,8 +1371,7 @@ def evaluate_elliott_fib_liquidity_setup(df_struct, df_trig, symbol):
                                 "fib_context": {
                                     "wave_target": "W5",
                                     "retracement_w4": round(retr4, 4),
-                                    "liquidity_swept": liq_lvl,
-                                    "momentum": mom_info
+                                    **trig_info
                                 }
                             }
 
@@ -1376,7 +1462,7 @@ def finalize_pending_opportunity(candidate_id, opportunity):
         f"🆔 Signal : {signal_id}\n"
         f"🕐 Envoyé le : {sent_at_text}\n"
         f"💹 Actif : {symbol}\n"
-        f"🌊 Stratégie : Liquidité + Elliott + Fibonacci\n"
+        f"🌊 Stratégie : {ELLIOTT_STRUCTURE_TF.upper()} → {ELLIOTT_CONFIRM_TF.upper()} → {ELLIOTT_TRIGGER_TF.upper()}\n"
         f"🔎 Structure : {pattern}\n"
         f"━━━━━━━━━━━━━━━━━━\n"
         f"🎯 Entrée : {format_price(symbol, entry)}\n"
@@ -1399,10 +1485,16 @@ def finalize_pending_opportunity(candidate_id, opportunity):
 
 
 def scan_market_structure(symbol):
-    logging.info(f"Analyse Liquidité/Elliott/Fibonacci pour {symbol}...")
+    logging.info(f"Analyse {ELLIOTT_STRUCTURE_TF}/{ELLIOTT_CONFIRM_TF}/{ELLIOTT_TRIGGER_TF} pour {symbol}...")
     try:
         df_struct = fetch_biquote_ohlcv(symbol, timeframe=ELLIOTT_STRUCTURE_TF, count=180)
-        df_trig = fetch_biquote_ohlcv(symbol, timeframe=ELLIOTT_TRIGGER_TF, count=120)
+        df_trig = fetch_biquote_ohlcv(symbol, timeframe=ELLIOTT_TRIGGER_TF, count=140)
+        df_m15 = (
+            fetch_biquote_ohlcv(symbol, timeframe=ELLIOTT_CONFIRM_TF, count=100)
+            if (is_m5_trigger_tf() and USE_M15_FILTER)
+            else None
+        )
+
         if df_struct.empty or df_trig.empty or len(df_struct) < 40 or len(df_trig) < 35:
             logging.warning(f"Données insuffisantes pour {symbol}.")
             return
@@ -1413,7 +1505,7 @@ def scan_market_structure(symbol):
         if candle_id in processed_signals:
             return
 
-        setup = evaluate_elliott_fib_liquidity_setup(df_struct, df_trig, symbol)
+        setup = evaluate_elliott_fib_liquidity_setup(df_struct, df_trig, symbol, df_m15=df_m15)
         if not setup:
             return
 
@@ -1599,13 +1691,14 @@ def track_active_trades():
 # ==========================================
 
 def main_scheduler():
-    logging.info("Thread scheduler Liquidité/Elliott/Fibonacci démarré (UTC).")
+    step_minutes = 5 if is_m5_trigger_tf() else 15
+    logging.info(f"Thread scheduler {ELLIOTT_STRUCTURE_TF}/{ELLIOTT_CONFIRM_TF}/{ELLIOTT_TRIGGER_TF} démarré (pas={step_minutes}m, UTC).")
     last_slot = None
 
     while True:
         try:
             now = datetime.now(timezone.utc)
-            slot = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
+            slot = now.replace(minute=(now.minute // step_minutes) * step_minutes, second=0, microsecond=0)
 
             if now.second >= 5 and slot != last_slot:
                 for symbol in SYMBOLS:
@@ -1649,7 +1742,9 @@ def health_check():
         "telegram_configured": telegram_is_configured(),
         "strategy": "liquidity_elliott_fibonacci",
         "structure_tf": ELLIOTT_STRUCTURE_TF,
+        "confirm_tf": ELLIOTT_CONFIRM_TF,
         "trigger_tf": ELLIOTT_TRIGGER_TF,
+        "use_m15_filter": USE_M15_FILTER,
         "enforce_session_windows": ENFORCE_SESSION_WINDOWS,
         "timestamp": datetime.now(timezone.utc).isoformat()
     }, 200
